@@ -263,8 +263,9 @@ does, and what comes next. It ships as
   work here"). Still to do: Conjure.
 - **Stream isolation:** done for destinations (`IsolateDestAddr`), new
   circuits on request (`worm anon new-circuits`), and per program for
-  everything run through torsocks (since 1.20: `IsolatePID`, a SOCKS user
-  name per process; Tor Browser isolates its sites itself). Still to do:
+  everything run through torsocks once it is installed (`wh install
+  torsocks`; since 1.20 it sets `IsolatePID`, a SOCKS user name per
+  process; Tor Browser isolates its sites itself). Still to do:
   separating blackholes' traffic from the session's.
 - **Uniform fingerprint:** the same screen size steps for Tor Browser
   (letterboxing is already on in Tor Browser), the same fonts, a fixed
