@@ -106,6 +106,16 @@ SESSION_CHECKS = [
      r"^DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus$"),
     ("standard folders", f"ls -1 /home/{USER}; grep -c DIR= /home/{USER}/.config/user-dirs.dirs",
      r"Documents(.|\n)*Downloads(.|\n)*Pictures(.|\n)*^8$"),
+    ("fonts and icons come with their caches",
+     f"ls /usr/lib/fontconfig/cache | grep -c 'cache-'; "
+     f"su {USER} -c 'XDG_CACHE_HOME=/tmp/fc-user fc-list > /dev/null'; "
+     "ls /tmp/fc-user/fontconfig 2>/dev/null | wc -l; "
+     "test -f /usr/share/icons/hicolor/icon-theme.cache && "
+     "! test /usr/share/icons/hicolor -nt /usr/share/icons/hicolor/icon-theme.cache && echo icons-cached",
+     r"^[1-9]\d*\n0\nicons-cached$"),
+    ("new accounts keep wormhole programs out of their files",
+     f"grep '^home' /home/{USER}/.config/wormos/wormholes; stat -c %U /home/{USER}/.config/wormos",
+     rf"^home = private\n{USER}$"),
     # X11 programs: Xwayland starts when the first one connects. xkbcomp
     # is an X client too (it reads the server's keymap).
     ("programs on the desktop know the X display",
@@ -117,6 +127,17 @@ SESSION_CHECKS = [
      "grep -c xkb_keymap /tmp/x11.xkb; pidof Xwayland | wc -w; "
      "grep -a -e '(EE)' -e '(II)' -e glamor -e GLX -e EGL /run/user/1000/desktop.log | head -40",
      r"^1\n1$"),
+    # Root's X11 programs get an X server of their own (root-x11), which the
+    # user's programs cannot reach (X11 lets clients of one server watch
+    # each other's keys).
+    ("root's X11 programs get their own X server",
+     f"w=$(ls -d /run/user/1000/wayland-[0-9] | head -1); "
+     f"/usr/lib/worm/root-shell $w :0 'echo $DISPLAY; xkbcomp -xkb $DISPLAY /tmp/root.xkb 2>/dev/null; "
+     f"grep -c xkb_keymap /tmp/root.xkb; for p in $(pidof Xwayland); do stat -c %U /proc/$p; done | sort | tr \"\\n\" \" \"; echo; "
+     f"su {USER} -c \"xkbcomp -xkb $DISPLAY /tmp/u.xkb\" > /dev/null 2>&1 || echo user-refused; "
+     f"echo $DISPLAY > /tmp/rootdisplay' '' '' 1; sleep 2; "
+     "test -e /tmp/.X11-unix/X$(cut -c2- /tmp/rootdisplay) || echo cleaned-up",
+     rf"^:[2-9]\d\n1\nroot {USER} \nuser-refused\ncleaned-up$"),
 ]
 
 TYPING_CHECKS = [

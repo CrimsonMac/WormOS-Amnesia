@@ -220,8 +220,14 @@ initramfs inside LUKS.
   FAT or btrfs image would be read as structure), re-reads the partition
   table (`BLKRRPART`) and grows the btrfs to its partition. The copy has
   the live system's fs UUID; the kernel mounts it under a temporary one
-  (btrfs temp-fsid, single-device clones). The installed system starts
-  with the first-boot setup.
+  (btrfs temp-fsid, single-device clones). Since 1.20 it then gets a UUID
+  of its own: `new_fsid` rewrites each superblock copy (64 KiB, 64 MiB,
+  256 GiB) with a random fsid, keeps the old one as the metadata UUID
+  (incompat flag METADATA_UUID, as `btrfstune -m` does; tree blocks keep
+  naming the old one) and recomputes the CRC32C, and the old UUID is
+  replaced by the new one (same length) in the ESP, where `grub.cfg`
+  names it in `search --fs-uuid` and `root=UUID=`. The installed system
+  starts with the first-boot setup.
 
 ## Editions
 
@@ -300,12 +306,62 @@ initramfs inside LUKS.
   every process, then runs each executable in `/etc/worm/shutdown.d` in
   name order (30 s each at most, then killed), then syncs and unmounts.
   WormOS Amnesia wipes the session's data there.
-- Staging (`stage.c`): `snap stage begin|commit [--try]|abort|keep|status`
-  works on `@.next`.
+- Staging (`stage.c`): `snap stage begin|commit [--try]|abort|drop|before|keep|status`
+  works on `@.next`. Since 1.20 changes stack: `begin` while a change waits
+  (`activate` and `@.next` exist) moves `@.next` to `@.queued` and
+  snapshots it as the new `@.next`; `abort` puts `@.queued` back; `commit`
+  deletes it and keeps the waiting change's "before" snapshot (a `--try`
+  commit takes a fresh one of `@.queued`, so the trial returns to the
+  waiting state). `drop` discards everything that waits (wh undo before a
+  restart), `before` prints the waiting change's "before" snapshot. A
+  `@.queued` left by a crash is put back by the next `begin` or at boot.
+- Seal (`seal.c`, since 1.20): a forward-secure chain of Ed25519
+  signatures (Monocypher) in `@snapshots/seal` (0700). `store_create`
+  calls `seal_snapshot` once a snapshot is complete: it signs
+  `wormos-snap-seal-1 INDEX ID DATE SCOPE TYPE SYSTEM-SUM HOME-SUM
+  NEXT-KEY` with key INDEX, appends the line (plus the signature) to
+  `chain`, then overwrites `key` with a fresh seed for INDEX+1. The key
+  file has a fixed length and the no-copy-on-write flag, so the old seed
+  is overwritten in place (an SSD may still keep the old block until it
+  reuses it). The first key's public half is `anchor`; `snap seal`
+  prints its fingerprint (the first 16 bytes of its SHA-256). Verifying
+  walks the chain from the anchor; an index may repeat once (a seal cut
+  off between the chain and the key file is signed again by the same
+  key). `store_verify` (verify, rewind, boot rewinds) fails a snapshot
+  whose date, scope or checksums differ from its sealed line, or that
+  comes after a broken line; snapshots without a line (older than 1.20,
+  imported) are reported as not sealed and still verified by their
+  manifests. Comments and pins are not sealed (they can be changed).
+  Deleting snapshots leaves the chain alone. A missing anchor with a
+  chain present stops sealing rather than starting a new chain quietly.
 - `snap list --raw` prints one tab-separated line per snapshot for
   programs: ID, Unix time, scope, type, pinned, suspect, comment.
+- Configuration (`@snapshots/config`, `key = value` since 1.20; before,
+  it held only the `auto` line): `auto`, `timer`, `timer-keep`,
+  `export-to`, `export-every`, `last-export`.
+- Schedule (`schedule.c`, since 1.20): the respawning service
+  `12-snap-timer` runs `/usr/lib/snap/timer`, a loop that calls `snap
+  timer-tick` every minute while `/run/snap-status` says `schedule = on`
+  (a timer or an export is set). The tick takes a snapshot of type
+  `timer` (system and home) when the newest is an interval old (hourly or
+  daily; a clock set back counts as due), deletes the oldest unpinned
+  `timer` snapshots beyond `timer-keep` (24 or 14), and exports the newest
+  system snapshot to `export-to` when that folder is a mount point (its
+  device differs from its parent's), writable, and the last export is an
+  interval old (daily or weekly) and of an older snapshot; the newest three
+  `wormos-snapshot-ID.tar.zst` there are kept.
+- Export and import (`store_export`, `store_import`): `bsdtar --zstd
+  --numeric-owner --xattrs` of the snapshot folder's `info`, manifests and
+  trees, written as FILE.part and renamed. Import extracts `info` first
+  (`-q`), takes the scope from which checksums it has, creates the trees
+  as subvolumes in `.new-ID`, extracts the rest (bsdtar without `-P`
+  refuses absolute paths, `..` and paths through links), verifies each
+  tree against its manifest and the manifest against the checksum, makes
+  the trees read-only, writes `info` with the new ID and type `imported`,
+  renames the folder into place and seals it.
 - `status.c` keeps a summary readable by everyone in `/run/snap-status`
-  (`count`, `last`, `last_date`, `last_comment`, `auto`, `pending`),
+  (`count`, `last`, `last_date`, `last_comment`, `auto`, `pending`,
+  `timer`, `schedule`),
   rewritten whenever the boot menu is and by `snap status`, which the
   service `11-snap-status` runs at boot. It is not written with `--top`.
 
@@ -318,6 +374,34 @@ initramfs inside LUKS.
   depends, `wh remove` does not check them. Removing a package records it
   in `/usr/lib/wh/declined` (part of the system, so snapshots and undo
   cover it); installing it explicitly takes it off again.
+- Restarts (since 1.20): a change that is not applied live (below) no
+  longer restarts the system: wh commits it, writes `/run/wh/restart-needed`
+  (`system`, or `kernel` when `linux` changed; `/run/wh` is 0711, the file
+  0644) and says how to finish. The panel shows a restart button and sends
+  one notification while the file exists; `worm restart` and the panel's
+  button run `/usr/lib/worm/power apply`, which soft-reboots (SIGHUP to
+  PID 1) for `system` and restarts fully (SIGTERM) for `kernel`. `--now`
+  restarts as before; `--later` is accepted and does nothing. /run starts
+  empty at every restart, so the note goes with the change it was for.
+  `wh undo` of a change that waits (its snapshot is `snap stage before`,
+  nothing was applied live since the last restart: `/run/wh/applied-live`
+  absent) runs `snap stage drop` and marks every stacked change undone,
+  with no restart. Every other undo rewinds, and also marks the changes
+  stacked on the same snapshot.
+- Applying to the running system (since 1.17 for additions, 1.20 for
+  upgrades and removals): `live_apply` runs after the staged change is
+  complete. It refuses when a change already waits for a restart, for
+  `--try`, the kernel, essential packages and base-files, and when the
+  accounts files differ. It reads every mapped file and program of every
+  process (`/proc/PID/maps`, `/proc/PID/exe`) and refuses when an upgraded
+  or removed package owns one of them. Otherwise it remounts `/`
+  writable, copies each changed package's files from the staged root
+  (owner, mode, capabilities; by rename, so running programs keep their
+  copies), removes the paths the old version had and the new one has not
+  (deepest first; a path the staged root still has, such as a BusyBox link
+  given back, is copied instead), copies the database records, BusyBox's
+  file list and the declined list, runs the hooks for the changed paths in
+  the running root and makes `/` read-only again.
 - Live changes (since 1.9): with `/etc/wh/live` (an edition's package
   ships it; WormOS Amnesia does), install, remove and upgrade go straight
   into the running system: `stage_begin` remounts `/` writable (bind
@@ -393,7 +477,13 @@ initramfs inside LUKS.
   the build machine (without `LD_PRELOAD`, which the root's loader cannot
   satisfy; build-rootfs gives the files their owner afterwards). Hooks:
   `gsettings-schemas` (glib), `mime-database` (shared-mime-info),
-  `desktop-mime` and `keep-accounts` (wh itself, below).
+  `desktop-mime` and `keep-accounts` (wh itself, below), and since 1.20
+  `fontconfig-cache` (`fc-cache -s -f --sysroot ROOT` into
+  `/usr/lib/fontconfig/cache`, which `05-wormos-cache.conf` lists first:
+  read-only at run time, so users read it and never build their own;
+  fontconfig names caches after the font folder without the sysroot) and
+  `icon-cache` (gtk4: `gtk4-update-icon-cache` for hicolor, which many
+  packages add to).
 - `desktop-mime` (since 1.13) runs `/usr/lib/wh/mime-cache
   /usr/share/applications` (`src/wh/mime-cache.c`), which writes
   `mimeinfo.cache` from the entries' `MimeType` lines as
@@ -588,11 +678,33 @@ initramfs inside LUKS.
 - The root terminal runs `/usr/lib/worm/root-terminal [--once] [--cd FOLDER] [COMMAND]`: `su - root -c` running `root-shell` with
   the Wayland socket's full path and `DISPLAY` handed over, and
   `XDG_RUNTIME_DIR=/run/user/0`, so graphical programs open from it
-  without root writing into the user's runtime folder. Xwayland admits
-  only the user running it (no cookie file), so the script first runs
-  `/usr/lib/worm/x11-allow-root` as the user, which adds
-  `si:localuser:root` to the server's access list (ChangeHosts, as `xhost`
-  would); Java programs such as Ghidra failed with "Authorization required".
+  without root writing into the user's runtime folder. Root's Wayland
+  programs open on the desktop. Its X11 programs get an X server of their
+  own (since 1.20; before, root was added to the desktop's Xwayland, where
+  any program of the user could read the keys typed into root's windows,
+  as X11 lets every client of a server do): root-shell runs
+  `/usr/lib/worm/root-x11 $$` (`files/root-x11.c`), which takes a free
+  display number from 20, listens on `/tmp/.X11-unix/XN` (0700, root's; no
+  abstract socket, which would have no permissions), prints N for
+  `DISPLAY` and stays in the background until the shell ends (a pidfd).
+  The first connection starts a nested labwc as root
+  (`WLR_BACKENDS=wayland`, pixman, configuration in
+  `/usr/share/worm/root-x11`, whose autostart writes its Xwayland's
+  display to `/run/user/0/root-x11-N`): a window on the desktop holding
+  root's X11 programs, with labwc managing them inside. Each connection is
+  relayed to that Xwayland (which, like every Xwayland, admits only its
+  own user), with the file descriptors it carries (`SCM_RIGHTS`, for
+  MIT-SHM and Present). The window closes a minute after the last
+  connection.
+- Records after a rewind (since 1.20): each install's record is also
+  copied into the wormhole (`var/lib/wh-export/PKG` inside it), which
+  goes back with it when a snapshot is rewound, while the record and the
+  exported commands, entries and icons stay on `/var`. The boot service
+  `12-wh-exports` runs `wh sync-exports`: a record whose copy is gone or
+  whose package the wormhole's dpkg no longer lists is unexported, and a
+  copy without a record whose package is installed is exported again. A
+  wormhole without the folder (set up before 1.20) gets copies of its
+  records first, and nothing is removed.
 - Containers live in subvolumes under `/var/lib/wormholes` (`@wormholes`,
   mounted `nosuid,nodev`, mode 0755). Exported commands are wrappers in
   `/usr/local/bin` (a link to `/var/usrlocal`) and never shadow `/usr/bin` or
@@ -607,7 +719,16 @@ initramfs inside LUKS.
   commands. Since 1.13 it also shares `/mnt` and `/media`, and `/root`
   when run by root (programs from the root terminal saw the container's
   `/root` and missed root's files); started from a folder that is not
-  shared, it says so on stderr. Programs get the same environment whatever
+  shared, it says so on stderr. Private home (since 1.20): with `home =
+  private` in `~/.config/wormos/wormholes` (first-boot and live-setup write
+  it for the accounts they make; Settings switches it; no file means
+  shared, so accounts from before keep their behaviour), a user's run
+  mounts a 1 MiB tmpfs over the container's `/home`, binds
+  `~/.local/share/wormholes/NAME` (0700) at `$HOME` and binds the user's
+  Documents, Downloads and Desktop (names from `user-dirs.dirs`, one level
+  under the home only) and `~/Workspace` (made if missing) into it. Root's
+  runs (the root terminal) and wh's `--root` runs keep the old mounts.
+  Programs get the same environment whatever
   their toolkit (`app_environment`): `QT_QPA_PLATFORM=wayland` becomes
   `wayland;xcb`, `GDK_BACKEND` and `SDL_VIDEODRIVER` `wayland,x11` (every
   Qt program from Debian quit: qt6-wayland is only recommended),
@@ -662,7 +783,9 @@ initramfs inside LUKS.
   (`IsolateDestAddr`: one circuit per destination address),
   DNSPort 5353 (IPv4 and IPv6 loopback), .onion names automapped into
   10.192.0.0/10. `worm anon status` reads the last "Bootstrapped N%" line
-  of the log.
+  of the log. torsocks (since 1.20) sets `IsolatePID 1`: each process it
+  runs gives Tor a SOCKS user name of its own, which SocksPort's default
+  `IsolateSOCKSAuth` turns into circuits of its own.
 - Tor's controller (`ControlSocket /run/tor-control/control`, cookie in
   `/run/tor-control/cookie`): `tor_start` makes the directory 0700 for
   Tor's user, so only root reaches it (a controller can ask Tor for the
@@ -885,12 +1008,17 @@ initramfs inside LUKS.
   a terminal as input (pipes, or a background job, which may not set raw
   mode or flush without SIGTTOU), input comes from `/dev/null` if it was a
   terminal, and output to a terminal goes through pipes that bh relays.
-  Output is filtered on the way: operating system commands (OSC) pass
+  Output is filtered on the way: operating system commands (OSC, begun
+  by ESC ], or by the 8-bit control raw (0x9d) or as UTF-8 (C2 9D)) pass
   only for titles (0, 1, 2), colours (4, 10, 11, 12, 104, 110 to 112),
   the working directory (7) and prompt marks (133), or without a number;
   the rest (52 clipboard, 8 links that open on the host when clicked, 9,
   99 and 777 desktop notifications, terminal extensions) are dropped up
-  to their terminator. Everything else passes. At the end, input the terminal sent meanwhile
+  to their terminator. Since 1.20 an ESC followed by another escape, and
+  an OSC header followed straight away by an escape, are dropped too:
+  before, they passed and a sequence dropped right after them left them
+  open, so the text after it completed them (`ESC ESC ]9 BEL ]52;c;...`
+  reached the terminal as OSC 52; found by fuzzing). Everything else passes. At the end, input the terminal sent meanwhile
   (answers to queries from inside) is flushed so the host shell never
   reads it.
 - Why no overlay of `/`: overlayfs clones its lower layer, and the kernel
@@ -918,6 +1046,18 @@ initramfs inside LUKS.
   `CAP_NET_ADMIN` (tc, nf_tables, routes and interfaces in its namespace),
   `CAP_NET_RAW`, `CAP_SYS_ADMIN` and `CAP_SYS_PTRACE` (init is
   non-dumpable).
+- Disk (since 1.20): `box_create` makes the blackhole's folder a btrfs
+  subvolume (`BTRFS_IOC_SUBVOL_CREATE` works for users; a plain folder
+  where it fails) and `disk_limit` caps it: `quota_limit_fd` turns on
+  simple quotas (squota: only what is written afterwards is counted, so
+  turning them on on a full system costs nothing; once on, every new
+  subvolume gets a qgroup) and sets `max_rfer`/`max_excl` of the
+  subvolume's qgroup to `--disk` (default a quarter of the filesystem, at
+  least 64 MiB). Root does it itself; users through `/usr/lib/bh/limits
+  disk NAME BYTES`, which opens `BH_DIR`, the caller's folder and the box
+  one step at a time with `O_NOFOLLOW`, requires both to be the caller's
+  and the box to be the top of a subvolume. Closing removes the folder's
+  contents and then the empty subvolume with `rmdir`.
 - Limits (`limits.c`): a cgroup `/sys/fs/cgroup/blackholes/UID-NAME` with
   `pids.max` 4096 (`--pids`; tasks, so threads count), `memory.max` half
   of the memory (`--memory`; with `--vm` the guest's memory plus 256 MiB),
@@ -1097,6 +1237,27 @@ initramfs inside LUKS.
   virtio ones; virtio_balloon selects free page reporting.
 - `worm hostname [NAME]` writes `/etc/hostname` (with `/` writable for
   the moment) and calls sethostname.
+
+## Firmware and zram
+
+- `worm firmware [devices|check|update]` (`src/worm/firmware.c`, root):
+  Debian's fwupd in the Debian wormhole, through `fwupdtool` (fwupd's
+  offline tool: no service, no D-Bus policy, no polkit). The first run
+  installs `fwupd` and, on UEFI machines, `fwupd-amd64-signed` (Debian's
+  signed `fwupdx64.efi`, which the Debian shim in WormOS's boot chain
+  trusts) with `wh install --from debian`, and adds `EspLocation=/boot/efi`
+  to the wormhole's `/etc/fwupd/fwupd.conf`. Each run mounts efivarfs if
+  needed and the EFI system partition (partition 1 of the disk under
+  `/dev/wormos-root`, through the LUKS device's slave when encrypted) at
+  `/run/worm/esp`, then runs `whc --root --bind /run/worm/esp:/boot/efi
+  --bind /run/udev:/run/udev debian fwupdtool get-devices` (`check`:
+  `refresh --force` then `get-updates`; `update`: `refresh --force` then
+  `update`). Capsule updates on real hardware are untested.
+- zram (worm's `05-zram`, `/usr/lib/worm/zram`): the kernel's zram
+  (`CONFIG_ZRAM`, zstd and lz4 back ends, zstd by default) as swap with
+  priority 100: half the memory at most 8 GiB, or `/etc/worm/zram` (a
+  size, or `off`); `vm.swappiness` 100 and `vm.page-cluster` 0, as suits
+  swap in memory. Blackholes' cgroups keep `memory.swap.max` 0.
 
 ## Time and passwords
 

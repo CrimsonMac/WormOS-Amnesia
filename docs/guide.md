@@ -261,10 +261,9 @@ it, not because you need it:
   Installed lists what is there; Updates looks for newer versions and
   installs them all at once. Installing or removing asks for your
   password. Programs from Debian and Kali are ready in moments, and so are
-  WormOS packages that only add files (new programs); WormOS packages that
-  change what is there (updates, removals) are applied at the next restart
-  (`wh --later`), so nothing closes under you: the window says so and
-  offers to restart. Administrators
+  WormOS changes that touch nothing running; a change to something in use
+  waits for the next restart, so nothing closes under you: the window says
+  so and offers to restart. Administrators
   also get a notification when WormOS has updates (a few minutes after
   logging in, then daily; a click opens Software's Updates; `touch
   ~/.config/wormos/no-update-notice` turns it off).
@@ -356,7 +355,11 @@ it, not because you need it:
   password, which the setup also sets. Graphical
   programs open from the root terminal and from `sudo` (they keep the
   desktop's display), not from a plain `su -`; programs from wormholes run
-  as well from your own terminal or the launcher.
+  as well from your own terminal or the launcher. Root's X11 programs
+  (Ghidra or Burp Suite run as root, for example) open in a window of
+  their own, with an X server only root can reach: on the desktop's
+  Xwayland, any of your programs could read the keys typed into them.
+  The window closes a minute after the last of them.
 - `passwd` (or `worm passwd`) changes your own password, although `/etc`
   is read-only: it asks for the current one first.
 - Time: the first-boot setup asks for your time zone; `worm time` shows the
@@ -460,9 +463,26 @@ snap browse 3                       # read-only shell inside snapshot 3
 snap rewind                         # go back to the latest snapshot
 snap rewind 3 --home                # rewind /home only (--all for both)
 snap verify                         # check snapshots for tampering
+snap seal                           # the seal chain and its fingerprint
 snap delete 3 / snap prune --keep 10 / snap pin 3 / snap comment 3 "..."
 snap auto on|off                    # snapshots before package changes
+snap auto timer hourly|daily|off    # timed snapshots of the system and /home
+snap export 3 /media/backup         # snapshot 3 as one archive (.tar.zst)
+snap import FILE                    # add a snapshot from such an archive
+snap auto export /media/backup      # export the newest one daily to a drive
 ```
+
+Timed snapshots (also in Settings > Network & privacy) take the system
+and `/home` together; the newest 24 hourly or 14 daily ones are kept
+(`--keep N` changes that; pinned ones always stay, and other snapshots
+are never pruned by the timer). `snap auto export DIR [daily|weekly]`
+exports the newest system snapshot whenever a drive is mounted at DIR,
+keeping the newest three archives there; mount the drive there (for
+example `mount /dev/sdb1 /media/backup`) and the next minute does the
+rest. An archive holds the snapshot's trees with owners, modes and
+extended attributes, its manifests and checksums; `snap import` checks
+the trees against them before adding it, marked "imported". Only import
+archives you made: a rewind to an imported snapshot runs what is in it.
 
 How it works:
 
@@ -480,6 +500,15 @@ How it works:
 - Every snapshot has a manifest with the checksum, owner, mode and extended
   attributes of each file. Rewinds verify the target first and refuse a
   snapshot that was modified.
+- Snapshots are sealed (since 1.20): when a snapshot is made, its checksums
+  are signed with a key that is destroyed right after; the signature also
+  vouches for the next key, which is the only one kept. Malware that gets
+  root later holds only keys newer than every existing snapshot, so it
+  cannot change one, its manifest or its checksums without `snap verify`
+  and every rewind noticing. Its only way round is to throw the whole
+  chain away and start a new one, which has another first key: `snap seal`
+  shows the first key's fingerprint, so note it down once and compare now
+  and then. Snapshots made before 1.20 are not sealed (verify says so).
 - A rewind is applied at a soft reboot: the init system stops userland, the
   initramfs init (`wormrd`) swaps the subvolume and the system starts again
   without restarting the kernel. The state being left is snapshotted first,
@@ -495,9 +524,16 @@ isolated sandbox: a blackhole (see below).
 
 The Software program (see The desktop) does all of this in a window. In a
 terminal, `wh` (short for wormhole) installs software from the signed WormOS
-repository. Changes never touch the running system: they are made in a
-staged copy, the current system is snapshotted, and a quick restart (the
-kernel keeps running) switches over.
+repository. Changes are made in a staged copy and the current system is
+snapshotted first. A change that touches nothing running is copied into
+the running system at once (new programs, and updates or removals of
+programs that are not running). Anything else waits for the next restart
+instead of restarting under you: wh says so, the panel shows a restart
+button and a notification, and `worm restart` (or Restart in the power
+menu) applies it, with a quick restart where the kernel keeps running,
+or a full one when the kernel itself changed. Further changes before
+that restart stack on the waiting one, and `wh undo` before it simply
+drops what waits. `wh --now` restarts right away.
 
 ```
 wh update                 # download the package index
@@ -509,11 +545,13 @@ wh remove tcpdump
 wh upgrade
 wh history                # every change, with its snapshot
 wh undo                   # go back to before the last change
+worm restart              # apply what waits for a restart
 ```
 
-A change that only adds files (a new program, with no package upgraded or
-removed) is also copied into the running system, so it works at once; the
-staged system, with the same files, takes over at the next restart.
+Whether something is running is decided by what running programs have
+loaded (their program files and libraries); the base system (the C
+library, init, BusyBox, the kernel...) always waits. The staged system,
+with the same files, takes over at the next restart either way.
 
 The package index is signed with Ed25519 and checked on every use; packages
 must match the SHA-256 the index lists, and an index older than the one
@@ -545,7 +583,7 @@ built from source and kept in the core repository:
 | Development | git, Python 3 (with `venv` and pip), sqlite3, jq, strace, gdb, binutils (objdump, readelf, nm, strings) |
 | Analysis | YARA, ssdeep |
 | Archives | tar, cpio and unzip from libarchive (zip, 7z, ISO, xz, zstd...), 7-Zip (`7z`), zip, xz, bzip2, zstd, gzip, lz4, pigz, pv |
-| Network | curl, wget, aria2, links (a terminal web browser), torsocks and proxychains (one program through Tor), ip, ss and tc (iproute2), ethtool, whois, traceroute, OpenSSH client (ssh, scp, sftp), rsync, nmap with ncat and nping, tcpdump, wg (WireGuard) |
+| Network | curl, wget, aria2, links (a terminal web browser), torsocks (one program through Tor, on circuits of its own) and proxychains (one program through Tor), ip, ss and tc (iproute2), ethtool, whois, traceroute, OpenSSH client (ssh, scp, sftp), rsync, nmap with ncat and nping, tcpdump, wg (WireGuard) |
 | Disks and devices | lspci, lsusb, mkfs.fat/fsck.fat, mtools, mkfs.ext4/e2fsck/resize2fs (e2fsprogs), mkfs.exfat/fsck.exfat, smartctl, hdparm, dmidecode |
 | Other | file, lsof, gpg, Tor Browser |
 
@@ -592,6 +630,18 @@ A wormhole is set up the first time it is needed, from the distribution's
 own signed archive (checked with `gpgv` against its archive keyring, which
 WormOS ships), and from then on it is managed by its own apt. These
 installs take effect immediately, without a restart.
+
+Programs from wormholes see only part of your files (since 1.20, for
+accounts made since then): each wormhole has a home of its own
+(`~/.local/share/wormholes/debian`, where the programs keep their
+settings), holding your Documents, Downloads, Desktop and Workspace
+folders and nothing else from your home. Settings > Network & privacy
+turns this off or on ("Keep Debian and Kali programs out of your files",
+kept in `~/.config/wormos/wormholes` as `home = private` or `shared`;
+accounts from before 1.20 start with `shared`). This keeps a program from
+reading your other files by accident or by design; it does not make a
+wormhole a sandbox (they share the network and the desktop session), so
+untrusted code still belongs in a blackhole.
 
 Programs from wormholes work like the system's own, whatever they are
 built with (GTK, Qt, Java, Electron, plain X11):
@@ -786,6 +836,29 @@ encrypted install (and a firmware password, with Secure Boot) to close that
 too. Rewinding the system to an older snapshot from the boot menu also
 brings back that snapshot's passwords.
 
+## Firmware and memory
+
+`worm firmware` (root) updates the firmware of the machine and its
+devices from the Linux Vendor Firmware Service, with Debian's fwupd: the
+first run installs it into the Debian wormhole (this needs the network).
+
+```
+worm firmware             # the devices fwupd knows
+worm firmware check       # updates for them
+worm firmware update      # install them (asks first)
+```
+
+Some updates (the computer's own firmware) are installed at the next
+restart, which the firmware shows on screen. WormOS has not been able to
+test firmware updates on real hardware yet; on a laptop, keep it plugged
+in. `fwupdmgr` from the same package needs fwupd's service, which WormOS
+does not run: use `worm firmware`.
+
+Memory: WormOS swaps to compressed memory (zram, zstd), half the memory at
+most 8 GiB, never to a disk, so a machine that runs out of memory slows
+down instead of closing programs. `/etc/worm/zram` holds `off` or a size
+such as `4G` (after `worm unlock`). Blackholes never swap.
+
 ## Privacy and hardening
 
 - DNS goes to a local resolver (unbound) that validates DNSSEC and sends
@@ -869,7 +942,10 @@ The layers:
 - **Limits** (each blackhole, also those of normal users): at most 4096
   processes and threads (`--pids N`), half the memory (`--memory 2G`),
   no swap, and half the CPU weight of everything else, so a busy
-  blackhole cannot make the desktop sluggish.
+  blackhole cannot make the desktop sluggish. Since 1.20 a blackhole's
+  files may take at most a quarter of the disk (`--disk 2G` when it is
+  created); writing more fails with "Disk quota exceeded". Blackholes
+  made before 1.20 have no such limit until closed and opened again.
 - Root's blackholes keep their files where other users cannot reach them.
 
 **Network** (`--net`): for a blackhole used as a throwaway test
@@ -958,8 +1034,10 @@ worm kit remove forensics     # remove it again (several, or all, too)
 | `windows` | Windows programs: pefile, LIEF, YARA, oletools, Detect It Easy, rizin, Wine (run samples with `bh open --vm --from debian`) |
 
 Each tool comes from the first source that has it (Debian, then Kali) and
-runs in that distribution's wormhole, which shares your home folder: your
-files are the kits' workspace, and the base system stays untouched. A tool
+runs in that distribution's wormhole, and the base system stays untouched.
+Put the files you work on in `~/Workspace` (or Documents, Downloads,
+Desktop): wormhole programs see those, but not the rest of your home
+(see Software from Debian and Kali). A tool
 no source has is reported and skipped. Tools that are WormOS packages
 (most of `basic`, a few of `network`) are installed last, all in one
 change with one quick restart (also when several kits are installed at

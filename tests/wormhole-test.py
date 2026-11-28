@@ -69,13 +69,29 @@ CHECKS = [
     ("no setuid escape", "mount | grep ' /var/lib/wormholes '", r"nosuid,nodev"),
     ("add a user", "worm unlock >/dev/null && adduser -D tester && worm lock >/dev/null && echo ok",
      r"^ok$"),
-    ("runs as a user", "su tester -c 'zathura --version' 2>&1 | head -1", r"^zathura 0\."),
+    ("runs as a user", "su tester -c 'cd /tmp; zathura --version' 2>&1 | head -1", r"^zathura 0\."),
     ("user keeps their identity", "su tester -c 'whc debian id -un'", r"^tester$"),
     ("user cannot change the container",
      "su tester -c 'whc debian touch /usr/x' 2>&1", r"(Permission denied|Read-only)"),
     ("user sees their home", "su tester -c 'cd && touch here && whc debian ls ~/here'",
      r"/home/tester/here$"),
+    # A private home (new accounts get it): a home of the wormhole's own
+    # with Documents, Downloads, Desktop and Workspace, nothing else.
+    ("a private home shows only some folders",
+     "su tester -c 'cd /tmp; mkdir -p ~/.config/wormos ~/Documents && "
+     "echo \"home = private\" > ~/.config/wormos/wormholes && touch ~/Documents/doc && "
+     "whc debian sh -c \"ls ~/here 2>&1; ls ~/Documents; ls /home | wc -l; touch ~/inside\"; "
+     "ls ~/.local/share/wormholes/debian; ls -d ~/Workspace; test -e ~/inside || echo kept-out; "
+     "rm ~/.config/wormos/wormholes'",
+     r"No such file(.|\n)*^doc\n1\n(.|\n)*\binside\b(.|\n)*^/home/tester/Workspace\nkept-out$"),
     ("host network shared", "whc debian cat /etc/resolv.conf | grep -c nameserver", r"^[1-9]"),
+    # Firmware updates: Debian's fwupd, installed on first use, sees the
+    # machine through the EFI variables and partition (QEMU has few devices).
+    ("firmware updates through fwupd",
+     "worm firmware devices > /tmp/fw.log 2>&1; echo status=$?; grep -c -i -e 'Device ID' "
+     "-e 'GUID' -e 'No detected devices' -e 'UEFI' /tmp/fw.log; grep -c EspLocation=/boot/efi "
+     "/var/lib/wormholes/debian/etc/fwupd/fwupd.conf; grep -c ' /run/worm/esp ' /proc/mounts",
+     r"^status=\d+\n[1-9]\d*\n1\n0$"),
     # Wayland programs from wormholes appear on the desktop: here a
     # headless compositor, run by the user, and Debian's event viewer.
     ("wayland program from debian", "wh -y install --from debian wev 2>&1 | tail -3",
@@ -86,7 +102,7 @@ CHECKS = [
      "/usr/lib/worm/runtime-dirs; su tester -c 'export XDG_RUNTIME_DIR=/run/user/1000 "
      "WLR_BACKENDS=headless WLR_RENDERER=pixman; labwc > /tmp/labwc.log 2>&1 & "
      # script gives wev a terminal, so its output is not lost in a buffer.
-     "sleep 5; WAYLAND_DISPLAY=wayland-0 timeout 10 whc debian script -qfc wev /tmp/wev.log "
+     "sleep 5; WAYLAND_DISPLAY=wayland-0 timeout --foreground 10 whc debian script -qfc wev /tmp/wev.log "
      "> /dev/null 2>&1; "
      "grep -c xdg_toplevel /tmp/wev.log'; kill $(pidof labwc)", r"^[1-9]"),
     # X11 programs from a wormhole open on the desktop through Xwayland,
@@ -240,6 +256,35 @@ def main():
                 print(f"{'PASS' if ok else 'FAIL'}  {name} ({time.time() - start:.0f}s)")
                 if not ok:
                     print(f"      output: {out[-400:]!r}")
+            # wh undo of a wormhole install: the system snapshot taken before
+            # it holds the wormholes, and a rewind brings them back as they were.
+            out = con.run("wh -y install --from debian cowsay > /tmp/cowsay.log 2>&1; "
+                          "command -v cowsay; wh history | tail -1", 900)
+            ok = "/usr/local/bin/cowsay" in out and re.search(r"install\s+\d+\s+cowsay \[debian\]", out)
+            passed += bool(ok)
+            failures += not ok
+            print(f"{'PASS' if ok else 'FAIL'}  wormhole install recorded with a snapshot")
+            if not ok:
+                print(f"      output: {out[-400:]!r}")
+            con.send("wh undo\n")
+            out = con.expect("login:", 900)
+            con.send("root\n")
+            con.expect("# ", 60)
+            con.send("exec /bin/sh\n")
+            out += con.run("command -v cowsay || echo gone; "
+                           "whc debian dpkg -s cowsay > /dev/null 2>&1 || echo not-in-wormhole; "
+                           "whc debian true && echo wormhole-works; snap list | tail -4; "
+                           "mkdir -p /tmp/top; mount -t btrfs -o subvolid=5 $(readlink -f /dev/wormos-root) /tmp/top; "
+                           "for d in /tmp/top/@snapshots/[0-9]*; do echo \"$d $(ls $d/wormholes 2>/dev/null | tr '\\n' ' ') "
+                           "$(ls $d/wormholes/debian/var/lib/dpkg/info 2>/dev/null | grep -c cowsay)\"; done | tail -4; "
+                           "ls -a /tmp/top/@wormholes; umount /tmp/top")
+            ok = ("rewound system to snapshot" in out and "gone" in out and
+                  "not-in-wormhole" in out and "wormhole-works" in out)
+            passed += ok
+            failures += not ok
+            print(f"{'PASS' if ok else 'FAIL'}  wh undo takes the wormhole install back")
+            if not ok:
+                print(f"      output: {out[-600:]!r}")
             if args.apps:
                 con.run(APP_SESSION, 120)
                 for app in APPS:
@@ -274,7 +319,7 @@ def main():
         finally:
             if proc.poll() is None:
                 proc.kill()
-    print(f"{passed}/{len(CHECKS) + (len(APPS) + 1 if args.apps else 0)} checks passed")
+    print(f"{passed}/{len(CHECKS) + 2 + (len(APPS) + 1 if args.apps else 0)} checks passed")
     return 1 if failures else 0
 
 

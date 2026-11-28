@@ -79,6 +79,9 @@ CHECKS = [
 
 # Kernel security features (kernel/wormos.config), settings and mounts.
 KERNEL_CHECKS = [
+    ("compressed swap in memory", "grep -c '^/dev/zram0 ' /proc/swaps; "
+     "cat /sys/block/zram0/comp_algorithm; cat /proc/sys/vm/swappiness",
+     r"^1\n.*\[zstd\].*\n100$"),
     ("hardening on the command line", "cat /proc/cmdline", r"slab_nomerge debugfs=off .*iommu\.strict=1"),
     ("io_uring off", "cat /proc/sys/kernel/io_uring_disabled", r"^2$"),
     ("kernel pointers hidden", "cat /proc/sys/kernel/kptr_restrict", r"^2$"),
@@ -224,6 +227,14 @@ BLACKHOLE_CHECKS = [
     ("notification and link sequences dropped",
      "bh open t1 -- printf 'a\\033]777;notify;x;y\\007b\\033]8;;http://x\\033\\\\c\\n' | od -An -c | tr -s ' '",
      r"^\s*a b c \\n\s*$"),
+    # Found by fuzzing (tests/fuzz/relay.c): a dropped sequence must not
+    # leave an ESC or a header behind for the text after it to complete.
+    ("dropped sequences leave nothing open",
+     "bh open t1 -- printf 'a\\033\\033]9\\007]52;c;X\\007b\\033]\\033]9\\007]52;c;X\\007c' | od -An -c | tr -s ' ' | tr -d '\\n'",
+     r"^\s*a \] 5 2 ; c ; X \\a b \] 5 2 ; c ; X \\a c\s*$"),
+    ("8-bit clipboard sequences dropped",
+     "bh open t1 -- printf 'a\\302\\23552;c;X\\007b\\23552;c;X\\007c\\n' | od -An -c | tr -s ' '",
+     r"^\s*a b c \\n\s*$"),
     ("other sequences kept", "bh open t1 -- printf '\\033]0;t\\007' | od -An -c | tr -s ' '",
      r"^\s*033 \] 0 ; t \\a\s*$"),
     ("no inherited descriptors",
@@ -231,6 +242,10 @@ BLACKHOLE_CHECKS = [
      r"^fds=0 1 2 3\s*$"),
     ("files kept between sessions",
      "bh open t1 -- sh -c 'echo kept > /root/note'; bh open t1 -- cat /root/note", r"^kept$"),
+    ("a blackhole's files have a limit",
+     "bh open --disk 64M dq -- sh -c 'dd if=/dev/urandom of=/root/big bs=1M count=200 2>&1; "
+     "rm /root/big; echo small > /root/s && cat /root/s'; stat -c %i /var/lib/blackholes/0/dq; bh close dq",
+     r"Disk quota exceeded(.|\n)*^small\n256\nClosed blackhole dq"),
     ("running with limits",
      "bh open t1 -- sleep 60 & sleep 5; cd /sys/fs/cgroup/blackholes/0-t1 && "
      "cat pids.max cpu.weight && echo m=$(( ($(cat memory.max) * 2 / 1024 + 64) * 10 / $(sed -n 's/MemTotal: *//p' /proc/meminfo | cut -d' ' -f1) )); cd; bh list",
@@ -257,6 +272,9 @@ BLACKHOLE_CHECKS = [
      r"^ok$"),
     ("user's blackhole", "su tester -c 'bh open u1 -- cat /proc/self/uid_map'",
      r"^\s*0\s+[1-9]\d*\s+1$"),
+    ("users' blackholes are limited too",
+     "su tester -c \"bh open --disk 64M uq -- sh -c 'dd if=/dev/urandom of=/root/big bs=1M count=200 2>&1'; "
+     "bh close uq\"", r"Disk quota exceeded(.|\n)*Closed blackhole uq"),
     ("user's blackhole is private", "ls -ld /var/lib/blackholes/$(id -u tester)",
      r"^drwx------\s+\d+\s+tester\s"),
     ("user's blackhole cannot reach root's",
@@ -653,7 +671,8 @@ TOOL_CHECKS = [
     ("bc, screen, links, aria2", "echo '2^64' | bc; screen -v; links -version | head -1; "
      "aria2c -v | head -1", r"^18446744073709551616\n(.|\n)*Screen version 5(.|\n)*Links 2\.30(.|\n)*aria2 version 1\.37"),
     ("torsocks and proxychains point at Tor", "grep -c '^TorPort 9050' /etc/tor/torsocks.conf; "
-     "grep -c '^socks4[[:space:]]*127.0.0.1 9050' /etc/proxychains.conf", r"^1\n1$"),
+     "grep -c '^socks4[[:space:]]*127.0.0.1 9050' /etc/proxychains.conf; "
+     "grep -c '^IsolatePID 1$' /etc/tor/torsocks.conf", r"^1\n1\n1$"),
     ("busybox links taken over cleanly", "readlink /usr/bin/tar; test -L /usr/bin/less || "
      "echo real; grep -c -e ' usr/bin/less$' -e ' usr/bin/tar$' /usr/lib/wh/db/busybox/files",
      r"^bsdtar\nreal\n0$"),
@@ -669,6 +688,17 @@ SNAPSHOT_CHECKS = [
     ("snap diff", "snap diff 1", r"^\+ /etc/probe$"),
     ("snap list", "snap list", r"^\s+1\s.*system\s+manual\s+test base$"),
     ("snap verify", "snap verify", r"^snapshot 1 \(system\): ok$"),
+    ("snap verify checks the seal", "snap verify 1", r"^snapshot 1 \(seal\): ok$"),
+    ("the seal chain is intact", "snap seal",
+     r"First key fingerprint: [0-9A-F]{4}(-[0-9A-F]{4}){7}\nSealed snapshots: 1 (.|\n)*Seal: intact"),
+    ("a changed checksum breaks the seal",
+     "d=$(readlink -f /dev/wormos-root); mkdir -p /tmp/top && mount -t btrfs -o subvolid=5 $d /tmp/top && "
+     "cp /tmp/top/@snapshots/1/info /tmp/info.saved && "
+     "sed -i 's/^system-sum = /system-sum = 0/' /tmp/top/@snapshots/1/info; "
+     "snap verify 1 | head -1; snap rewind 1 -y 2>&1 | grep -c 'failed verification'; "
+     "cp /tmp/info.saved /tmp/top/@snapshots/1/info; lsattr /tmp/top/@snapshots/seal/key; "
+     "stat -c %a /tmp/top/@snapshots/seal; umount /tmp/top; snap verify 1 | head -1",
+     r"^snapshot 1 \(seal\): FAILED, its checksums(.|\n)*^1\n\S*C\S* \S+key\n700\nsnapshot 1 \(seal\): ok$"),
     ("store stays hidden after use", "grep -c snapshots /proc/mounts", r"^0$"),
     ("summary readable by everyone",
      "stat -c %a /run/snap-status; grep -E '^(count|last|last_comment) ' /run/snap-status",
@@ -717,6 +747,26 @@ MENU_CHECKS = [
     ("firewall after reboot", "worm fw status", r"^Firewall: active(.|\n)*^\s+5353/udp$"),
 ]
 
+# Timed snapshots, exports and imports (after the menu checks, which count
+# on the newest system snapshot being 3).
+SCHEDULE_CHECKS = [
+    ("timed snapshots, one per hour",
+     "snap auto timer hourly; grep -E '^(timer|schedule) ' /run/snap-status; snap timer-tick; "
+     "snap timer-tick; snap list | grep -c 'timer  *Hourly snapshot$'",
+     r"Timed snapshots: hourly(.|\n)*^timer = hourly\nschedule = on\n1$"),
+    ("the timer service runs", "pgrep -f '[u]sr/lib/snap/timer' > /dev/null && echo running",
+     r"^running$"),
+    ("export and import a snapshot",
+     "i=$(snap now --home -c small | sed 's/Snapshot \\([0-9]*\\).*/\\1/'); snap export $i /var/tmp; "
+     "snap import /var/tmp/wormos-snapshot-$i.tar.zst -c back | tail -1; "
+     "j=$(snap list | awk '/imported/ { print $1 }'); snap verify $j; rm /var/tmp/wormos-snapshot-$i.tar.zst",
+     r"Snapshot \d+ exported(.|\n)*Imported as snapshot \d+(.|\n)*\(seal\): ok\n.*\(home\): ok$"),
+    ("exported to a drive when one is there",
+     "mount -t btrfs -o subvol=@var $(readlink -f /dev/wormos-root) /mnt && "
+     "snap auto export /mnt | tail -1 && snap timer-tick && ls /mnt | grep -c '^wormos-snapshot-[0-9]*\\.tar\\.zst$'; "
+     "rm -f /mnt/wormos-snapshot-*; umount /mnt; snap auto export off; snap auto timer off",
+     r"whenever a drive is mounted there\n(snap: exporting snapshot \d+ to /mnt\n)?1\nExports turned off\nTimed snapshots turned off$"),
+]
 
 # Package manager and worm checks. {repo} is the repository URL.
 WORM_CHECKS = [
@@ -747,7 +797,8 @@ FIRST_REMOVE_CHECKS = [
 AFTER_INSTALL_CHECKS = [
     ("tcpdump runs", "tcpdump --version 2>&1", r"^tcpdump version 4\.99\.7"),
     ("install in history", "wh history", r"\sinstall\s+\d+\s+tcpdump$"),
-    ("install snapshot", "snap list", r"auto\s+wh install tcpdump$"),
+    # Stacked on the removal that waits: both share its "before" snapshot.
+    ("snapshot before the waiting changes", "snap list", r"auto\s+wh remove tcpdump diffutils$"),
     ("still read-only after install", "touch /usr/x 2>&1", r"Read-only file system"),
 ]
 
@@ -794,6 +845,28 @@ LIVE_INSTALL_CHECKS = [
      "command -v hexedit; [ $(cut -d. -f1 /proc/uptime) -ge $u ] && echo same-boot",
      r"ready to use now(.|\n)*^/usr/bin/hexedit\n(.|\n)*same-boot"),
     ("and the running system is read-only again", "touch /usr/y 2>&1", r"Read-only file system"),
+]
+
+# Changes that touch something running wait for a restart (no automatic
+# restart since 1.20), stack on each other, and can be undone before it.
+DEFERRED_CHECKS = [
+    ("a change to a running program waits for a restart",
+     "wh --repo {repo} -y reinstall dbus 2>&1 | tail -3; cat /run/wh/restart-needed",
+     r"dbus is in use(.|\n)*Restart to finish(.|\n)*^system$"),
+    ("the panel's note is readable by users", "su tester -c 'cat /run/wh/restart-needed'", r"^system$"),
+    ("a second change stacks on the waiting one",
+     "wh --repo {repo} -y install cmatrix 2>&1 | tail -1; command -v cmatrix || echo not-yet; "
+     "snap stage status", r"Restart to finish(.|\n)*^not-yet\npending$"),
+    ("undo before the restart drops what waits",
+     "wh undo 2>&1; cat /run/wh/restart-needed 2>&1; snap stage status",
+     r"not applied yet, so it is dropped(.|\n)*No such file(.|\n)*^none$"),
+    ("stacked again", "wh --repo {repo} -y reinstall dbus >/dev/null 2>&1; "
+     "wh --repo {repo} -y install cmatrix 2>&1 | tail -1", r"Restart to finish"),
+]
+
+AFTER_DEFERRED_CHECKS = [
+    ("both stacked changes applied", "command -v cmatrix; wh list | grep -c '^dbus '; "
+     "cat /run/wh/restart-needed 2>&1", r"^/usr/bin/cmatrix\n1\n.*No such file"),
 ]
 
 AFTER_UNDO_CHECKS = [
@@ -1023,27 +1096,41 @@ def main():
             con.expect("# ", 60)
             con.send("exec /bin/sh\n")  # root logs in to zsh; tests drive plain sh
             run_checks(con, MENU_CHECKS)
+            run_checks(con, SCHEDULE_CHECKS)
 
             run_checks(con, worm_checks)
-            restart_with(con, "preinstalled package removed", "wh -y remove tcpdump diffutils",
-                         "applied the package change")
+            # Nothing running uses them: removed from the running system too.
+            run_checks(con, [("preinstalled packages removed without a restart",
+                              "wh -y remove tcpdump diffutils 2>&1 | tail -1",
+                              r"ready to use now")])
             run_checks(con, FIRST_REMOVE_CHECKS)
             # Only new files: applied to the running system, no restart.
             run_checks(con, [("install applied without a restart",
                               f"wh --repo {repo} -y install tcpdump 2>&1 | tail -1",
                               r"ready to use now")])
             run_checks(con, AFTER_INSTALL_CHECKS)
-            restart_with(con, "trial applied", "wh --try -y remove tcpdump",
+            # A trial waits for a restart, which worm restart makes.
+            run_checks(con, [("a trial waits for a restart",
+                              "wh --try -y remove tcpdump 2>&1 | tail -1; tcpdump --version 2>&1 | head -1",
+                              r"Restart to finish(.|\n)*tcpdump version")])
+            restart_with(con, "trial applied by worm restart", "worm restart",
                          "applied the package change (trial)")
             run_checks(con, AFTER_TRIAL_CHECKS)
             restart_with(con, "trial ended", "kill -HUP 1", "the trial was not kept")
             run_checks(con, AFTER_TRIAL_END_CHECKS)
-            restart_with(con, "remove applied", "wh -y remove tcpdump",
-                         "applied the package change")
+            run_checks(con, [("remove applied without a restart",
+                              "wh -y remove tcpdump 2>&1 | tail -1", r"ready to use now")])
             run_checks(con, AFTER_REMOVE_CHECKS)
             restart_with(con, "undo applied", "wh undo", "rewound system to snapshot")
             run_checks(con, AFTER_UNDO_CHECKS)
             run_checks(con, [(n, c.format(repo=repo), p) for n, c, p in LIVE_INSTALL_CHECKS])
+            # Start from nothing waiting (hexedit's change follows at a restart).
+            restart_with(con, "restart after the live install", "kill -HUP 1",
+                         "applied the package change")
+            run_checks(con, [(n, c.format(repo=repo), p) for n, c, p in DEFERRED_CHECKS])
+            restart_with(con, "worm restart applies the stacked changes", "worm restart",
+                         "applied the package change")
+            run_checks(con, AFTER_DEFERRED_CHECKS)
 
             run_checks(con, panic_checks)
             panic_id = re.search(r"^\s*(\d+)\*.*Panic at", con.run("snap list"), re.MULTILINE)
