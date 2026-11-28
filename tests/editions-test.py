@@ -109,6 +109,13 @@ AMNESIA_CHECKS = [
      "wh list | grep -cE '^(tor|nftables|wormos-amnesia) '; su live -c 'wh remove tree' 2>&1 | tail -1",
      r"tor came with the system(.|\n)*^3$(.|\n)*Done: changed"),
     ("home folder private", "stat -c '%a' /home/live", r"^2?700$"),
+    ("wormhole programs kept out of the live user's files",
+     "grep '^home' /home/live/.config/wormos/wormholes", r"^home = private$"),
+    ("swap stays in memory and is wiped at shutdown",
+     "grep -c '^/dev/zram0 ' /proc/swaps; grep -c -e 'swapoff -a' -e 'zram0/reset' "
+     "/etc/worm/shutdown.d/50-forget", r"^1\n2$"),
+    ("torsocks gives each program its own circuits", "grep -c '^IsolatePID 1$' /etc/tor/torsocks.conf",
+     r"^1$"),
     ("Bluetooth for the session's user (wheel)",
      "su live -c 'dbus-send --system --print-reply --dest=org.bluez / "
      "org.freedesktop.DBus.ObjectManager.GetManagedObjects' 2>&1 | head -1", r"method return"),

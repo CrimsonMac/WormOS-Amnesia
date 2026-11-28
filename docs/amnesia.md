@@ -235,6 +235,9 @@ does, and what comes next. It ships as
   are deleted after every program has stopped and trimmed back to the RAM
   disk (`/etc/worm/shutdown.d/50-forget`, run by worminit), caches
   dropped; the kernel zeroes pages as it frees them (`init_on_free=1`).
+  Since 1.20 swap (zram, compressed memory, never a disk) is turned off
+  and reset there too, so no compressed copy of the session's memory is
+  left.
   Pulling the USB stick out goes through the same shutdown. Still to do:
   the system image itself (public data) and kernel memory are not wiped;
   switching back to a shutdown initramfs that detaches the RAM disk would
@@ -258,9 +261,11 @@ does, and what comes next. It ships as
   webtunnel, on the start screen), and so is asking the Tor Project which
   bridges work here (the circumvention API through meek, "Find bridges that
   work here"). Still to do: Conjure.
-- **Stream isolation:** done for destinations (`IsolateDestAddr`), and
-  new circuits on request (`worm anon new-circuits`); still to do:
-  separate SOCKS ports per program.
+- **Stream isolation:** done for destinations (`IsolateDestAddr`), new
+  circuits on request (`worm anon new-circuits`), and per program for
+  everything run through torsocks (since 1.20: `IsolatePID`, a SOCKS user
+  name per process; Tor Browser isolates its sites itself). Still to do:
+  separating blackholes' traffic from the session's.
 - **Uniform fingerprint:** the same screen size steps for Tor Browser
   (letterboxing is already on in Tor Browser), the same fonts, a fixed
   keyboard layout list, UTC everywhere.

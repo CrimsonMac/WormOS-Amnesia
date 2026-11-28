@@ -11,6 +11,10 @@ for dir in /home /tmp /var/tmp /var/lib/tor /var/log /var/cache /root /var/rooth
 	[ -d "$dir" ] && find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
 done
 rm -rf /run/user /run/wormlogin /run/tor 2>/dev/null
+# Swap is compressed memory (zram): give its pages back too, so no
+# compressed copy of the session's memory outlives it.
+swapoff -a 2>/dev/null
+[ -w /sys/block/zram0/reset ] && echo 1 > /sys/block/zram0/reset 2>/dev/null
 sync
 # Hand the freed blocks back to the RAM disk (discard), so their pages go.
 for mnt in / /var /home /var/lib/wormholes; do
