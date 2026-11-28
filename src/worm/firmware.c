@@ -26,7 +26,9 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
+#include <linux/openat2.h>
 #include <unistd.h>
 
 #include "worm.h"
@@ -121,12 +123,32 @@ static int find_esp(char *out, size_t len)
 	return -1;
 }
 
+/*
+ * The wormhole's fwupd folder, every link resolved inside the wormhole:
+ * its files belong to Debian's packages, whose scripts run as root in
+ * there, so a link must never lead this (root, outside) to the host's files.
+ */
+static int fwupd_dir(void)
+{
+	struct open_how how = {
+		.flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+		.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_SYMLINKS,
+	};
+	int root = open(WORMHOLE, O_RDONLY | O_DIRECTORY | O_CLOEXEC), fd;
+
+	if (root < 0)
+		return -1;
+	fd = (int)syscall(SYS_openat2, root, "etc/fwupd", &how, sizeof(how));
+	close(root);
+	return fd;
+}
+
 /* fwupd in the Debian wormhole, set up the first time. */
 static void ensure_fwupd(void)
 {
-	char conf[] = WORMHOLE "/etc/fwupd/fwupd.conf", *text = NULL, line[256];
+	char *text = NULL, line[256];
 	size_t n = 0;
-	int has = 0;
+	int has = 0, dir, fd;
 	FILE *f, *mem;
 
 	if (access(WORMHOLE "/usr/bin/fwupdtool", X_OK) < 0) {
@@ -139,9 +161,14 @@ static void ensure_fwupd(void)
 			die("cannot install fwupd from Debian%s", "");
 	}
 	/* Where fwupd finds the EFI system partition (no udisks here). */
+	if ((dir = fwupd_dir()) < 0) {
+		warn("cannot open fwupd's settings in the wormhole%s", "");
+		return;
+	}
 	if (!(mem = open_memstream(&text, &n)))
 		die("out of memory%s", "");
-	if ((f = fopen(conf, "re"))) {
+	if ((fd = openat(dir, "fwupd.conf", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) >= 0 &&
+	    (f = fdopen(fd, "re"))) {
 		while (fgets(line, sizeof(line), f)) {
 			if (!strncmp(line, "EspLocation=", 12))
 				has = 1;
@@ -152,14 +179,24 @@ static void ensure_fwupd(void)
 			}
 		}
 		fclose(f);
+	} else if (fd >= 0) {
+		close(fd);
 	}
 	if (!has)
 		fputs("[fwupd]\nEspLocation=/boot/efi\n", mem);
 	fclose(mem);
-	if ((f = fopen(conf, "we"))) {
-		fputs(text, f);
-		fclose(f);
+	/* A new file renamed into place: never written through a link. */
+	unlinkat(dir, "fwupd.conf.worm", 0);
+	if ((fd = openat(dir, "fwupd.conf.worm", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW |
+			 O_CLOEXEC, 0644)) >= 0) {
+		ssize_t len = (ssize_t)strlen(text);
+
+		if (write(fd, text, len) == len && close(fd) == 0)
+			renameat(dir, "fwupd.conf.worm", dir, "fwupd.conf");
+		else
+			unlinkat(dir, "fwupd.conf.worm", 0);
 	}
+	close(dir);
 	free(text);
 }
 

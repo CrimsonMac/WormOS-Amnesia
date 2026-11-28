@@ -684,9 +684,17 @@ static void restart_needed(int kernel)
 		kernel = 1;
 	mkdir(STAGE_DIR, 0700);
 	chmod(STAGE_DIR, 0711);
-	if (!(f = fopen(RESTART_FLAG ".tmp", "we")))
-		return;
-	fchmod(fileno(f), 0644);
+	{
+		int fd;
+
+		unlink(RESTART_FLAG ".tmp");
+		if ((fd = open(RESTART_FLAG ".tmp", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW |
+			       O_CLOEXEC, 0644)) < 0 || !(f = fdopen(fd, "w"))) {
+			if (fd >= 0)
+				close(fd);
+			return;
+		}
+	}
 	fprintf(f, "%s\n", kernel ? "kernel" : "system");
 	if (fclose(f) == 0)
 		rename(RESTART_FLAG ".tmp", RESTART_FLAG);

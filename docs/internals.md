@@ -705,6 +705,13 @@ initramfs inside LUKS.
   copy without a record whose package is installed is exported again. A
   wormhole without the folder (set up before 1.20) gets copies of its
   records first, and nothing is removed.
+  The wormhole's files belong to its packages, whose maintainer scripts
+  run as root in there, so wh (root, outside) opens the folder and the
+  dpkg status with `openat2(RESOLVE_IN_ROOT | RESOLVE_NO_SYMLINKS)` from
+  the wormhole's root, writes copies as new files (`O_EXCL | O_NOFOLLOW`,
+  never through a link left in their place), and takes only valid package
+  names from it; a copy is never read, only its name (exports are made
+  from the wormhole's dpkg, as at install).
 - Containers live in subvolumes under `/var/lib/wormholes` (`@wormholes`,
   mounted `nosuid,nodev`, mode 0755). Exported commands are wrappers in
   `/usr/local/bin` (a link to `/var/usrlocal`) and never shadow `/usr/bin` or
@@ -1246,7 +1253,10 @@ initramfs inside LUKS.
   installs `fwupd` and, on UEFI machines, `fwupd-amd64-signed` (Debian's
   signed `fwupdx64.efi`, which the Debian shim in WormOS's boot chain
   trusts) with `wh install --from debian`, and adds `EspLocation=/boot/efi`
-  to the wormhole's `/etc/fwupd/fwupd.conf`. Each run mounts efivarfs if
+  to the wormhole's `/etc/fwupd/fwupd.conf` (the folder opened inside the
+  wormhole with `openat2(RESOLVE_IN_ROOT)`, the file read without
+  following links and replaced by a new one renamed into place, so a
+  link a package left there cannot lead root to the host's files). Each run mounts efivarfs if
   needed and the EFI system partition (partition 1 of the disk under
   `/dev/wormos-root`, through the LUKS device's slave when encrypted) at
   `/run/worm/esp`, then runs `whc --root --bind /run/worm/esp:/boot/efi

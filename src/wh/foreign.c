@@ -1596,29 +1596,96 @@ static void mime_cache(void)
  */
 #define WORMHOLE_RECORDS "var/lib/wh-export"
 
-static void record_copy_path(char *out, size_t len, const char *source, const char *pkg)
+/* A Debian or Kali package name (with an architecture): nothing else is
+ * taken from a record folder inside a wormhole. */
+static int valid_pkg_name(const char *s)
 {
-	snprintf(out, len, "%s/%s/%s/%s", WORMHOLES, source, WORMHOLE_RECORDS, pkg);
+	if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9')) || strlen(s) > 128)
+		return 0;
+	for (; *s; s++)
+		if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || strchr("+.-:", *s)))
+			return 0;
+	return 1;
+}
+
+/*
+ * The record folder inside a wormhole, opened with every link resolved
+ * inside it: the wormhole's own packages (whose scripts run as root in
+ * there) cannot point wh, which runs as root outside, at the host's files.
+ * create makes it if missing. -1 if it cannot be opened.
+ */
+static int records_dir(const char *source, int create)
+{
+	struct open_how how = {
+		.flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC,
+		.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_SYMLINKS,
+	};
+	char dir[PATH_MAX];
+	int root, lib, fd;
+
+	wormhole_dir(dir, sizeof(dir), source);
+	if ((root = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0)
+		return -1;
+	fd = (int)syscall(SYS_openat2, root, WORMHOLE_RECORDS, &how, sizeof(how));
+	if (fd < 0 && create && (lib = (int)syscall(SYS_openat2, root, "var/lib", &how,
+						     sizeof(how))) >= 0) {
+		mkdirat(lib, "wh-export", 0755);
+		close(lib);
+		fd = (int)syscall(SYS_openat2, root, WORMHOLE_RECORDS, &how, sizeof(how));
+	}
+	close(root);
+	return fd;
 }
 
 static void record_copy(const char *source, const char *pkg)
 {
-	char dir[PATH_MAX], from[PATH_MAX], to[PATH_MAX + 64], buf[4096];
-	FILE *in, *out;
-	size_t n;
+	char from[PATH_MAX], buf[4096];
+	int in, out, dir;
+	ssize_t n;
 
-	snprintf(dir, sizeof(dir), "%s/%s/%s", WORMHOLES, source, WORMHOLE_RECORDS);
-	mkdirs_at(AT_FDCWD, dir, 0755);
-	snprintf(from, sizeof(from), "%s/%s", FOREIGN_DB, pkg);
-	record_copy_path(to, sizeof(to), source, pkg);
-	if (!(in = fopen(from, "re")))
+	if (!valid_pkg_name(pkg) || (dir = records_dir(source, 1)) < 0)
 		return;
-	if ((out = fopen(to, "we"))) {
-		while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
-			fwrite(buf, 1, n, out);
-		fclose(out);
+	snprintf(from, sizeof(from), "%s/%s", FOREIGN_DB, pkg);
+	if ((in = open(from, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
+		close(dir);
+		return;
 	}
-	fclose(in);
+	/* Never through a link a package left in its place. */
+	unlinkat(dir, pkg, 0);
+	if ((out = openat(dir, pkg, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+			  0644)) >= 0) {
+		while ((n = read(in, buf, sizeof(buf))) > 0)
+			if (write(out, buf, n) != n)
+				break;
+		close(out);
+	}
+	close(in);
+	close(dir);
+}
+
+/* Is there a record copy of pkg in the wormhole? */
+static int record_copied(const char *source, const char *pkg)
+{
+	struct stat st;
+	int dir = records_dir(source, 0), ok;
+
+	if (dir < 0)
+		return 0;
+	ok = valid_pkg_name(pkg) && fstatat(dir, pkg, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+	     S_ISREG(st.st_mode);
+	close(dir);
+	return ok;
+}
+
+static void record_uncopy(const char *source, const char *pkg)
+{
+	int dir = records_dir(source, 0);
+
+	if (dir < 0)
+		return;
+	if (valid_pkg_name(pkg))
+		unlinkat(dir, pkg, 0);
+	close(dir);
 }
 
 static void unexport(const char *pkg)
@@ -1636,34 +1703,29 @@ static void unexport(const char *pkg)
 	}
 	fclose(f);
 	unlink(record);
-	if (source[0] && !strchr(source, '/') && source[0] != '.') {
-		char copy[PATH_MAX + 64];
-
-		record_copy_path(copy, sizeof(copy), source, pkg);
-		unlink(copy);
-	}
+	if (source[0] && !strchr(source, '/') && source[0] != '.')
+		record_uncopy(source, pkg);
 }
 
-/* Is pkg (name, or name:arch) installed in the wormhole, by its dpkg? */
+/* Is pkg (name, or name:arch) installed in the wormhole, by its dpkg?
+ * -1 when its status cannot be read: then nothing is concluded. */
 static int dpkg_has(const char *source, const char *pkg)
 {
-	char path[PATH_MAX], line[512], name[256];
+	char name[256], *text, *line, *save;
+	size_t len = 0;
 	int in = 0, found = 0;
-	FILE *f;
 
 	snprintf(name, sizeof(name), "%s", pkg);
 	name[strcspn(name, ":")] = '\0';
-	snprintf(path, sizeof(path), "%s/%s/var/lib/dpkg/status", WORMHOLES, source);
-	if (!(f = fopen(path, "re")))
-		return 0;
-	while (!found && fgets(line, sizeof(line), f)) {
-		line[strcspn(line, "\n")] = '\0';
+	if (!(text = read_inside(source, "var/lib/dpkg/status", &len)))
+		return -1;
+	for (line = strtok_r(text, "\n", &save); line && !found; line = strtok_r(NULL, "\n", &save)) {
 		if (!strncmp(line, "Package: ", 9))
 			in = !strcmp(line + 9, name);
 		else if (in && !strncmp(line, "Status: ", 8))
 			found = strstr(line, " installed") != NULL;
 	}
-	fclose(f);
+	free(text);
 	return found;
 }
 
@@ -1679,37 +1741,51 @@ int foreign_sync_exports(void)
 	int changed = 0;
 
 	load_sources();
+	/* Wormholes from before 1.20: copies of their records first. */
 	for (int i = 0; i < nsources; i++) {
 		const char *src = sources[i].name;
-		char dir[PATH_MAX];
+		int dir;
 
 		if (!wormhole_exists(src))
 			continue;
-		snprintf(dir, sizeof(dir), "%s/%s/%s", WORMHOLES, src, WORMHOLE_RECORDS);
-		if (access(dir, F_OK) < 0 && (d = opendir(FOREIGN_DB))) {
-			mkdirs_at(AT_FDCWD, dir, 0755);
-			while ((e = readdir(d))) {
-				char source[32];
-
-				if (e->d_name[0] != '.' && foreign_installed(e->d_name, source, sizeof(source)) &&
-				    !strcmp(source, src))
-					record_copy(src, e->d_name);
-			}
-			closedir(d);
+		if ((dir = records_dir(src, 0)) >= 0) {
+			close(dir);
+			continue;
 		}
+		if (!(d = opendir(FOREIGN_DB)))
+			continue;
+		while ((e = readdir(d))) {
+			char source[32];
+
+			if (e->d_name[0] != '.' && foreign_installed(e->d_name, source, sizeof(source)) &&
+			    !strcmp(source, src))
+				record_copy(src, e->d_name);
+		}
+		closedir(d);
+		/* Even without records: the folder says this one is done. */
+		if ((dir = records_dir(src, 1)) >= 0)
+			close(dir);
 	}
 	/* Recorded on the system, but not in its wormhole any more. */
 	if ((d = opendir(FOREIGN_DB))) {
 		while ((e = readdir(d))) {
-			char source[32], copy[PATH_MAX + 64];
+			char source[32];
 
 			if (e->d_name[0] == '.' || !foreign_installed(e->d_name, source, sizeof(source)) ||
 			    strchr(source, '/') || source[0] == '.')
 				continue;
-			record_copy_path(copy, sizeof(copy), source, e->d_name);
-			if (wormhole_exists(source) && access(copy, F_OK) == 0 &&
-			    dpkg_has(source, e->d_name))
-				continue;
+			if (wormhole_exists(source)) {
+				int dir = records_dir(source, 0);
+
+				if (dir < 0)
+					continue;   /* unreadable: nothing concluded */
+				close(dir);
+				if (record_copied(source, e->d_name) &&
+				    dpkg_has(source, e->d_name) != 0)
+					continue;   /* there, or its status unreadable */
+				if (!record_copied(source, e->d_name) && dpkg_has(source, e->d_name) < 0)
+					continue;
+			}
 			info("%s is no longer in the %s wormhole: removing its commands", e->d_name, source);
 			unexport(e->d_name);
 			changed = 1;
@@ -1719,16 +1795,20 @@ int foreign_sync_exports(void)
 	/* In a wormhole again, but not recorded on the system. */
 	for (int i = 0; i < nsources; i++) {
 		const char *src = sources[i].name;
-		char dir[PATH_MAX];
+		int dir;
 
-		snprintf(dir, sizeof(dir), "%s/%s/%s", WORMHOLES, src, WORMHOLE_RECORDS);
-		if (!wormhole_exists(src) || !(d = opendir(dir)))
+		if (!wormhole_exists(src) || (dir = records_dir(src, 0)) < 0)
 			continue;
+		if (!(d = fdopendir(dir))) {
+			close(dir);
+			continue;
+		}
 		while ((e = readdir(d))) {
 			char source[32];
 
-			if (e->d_name[0] == '.' || foreign_installed(e->d_name, source, sizeof(source)) ||
-			    !dpkg_has(src, e->d_name))
+			if (e->d_name[0] == '.' || !valid_pkg_name(e->d_name) ||
+			    foreign_installed(e->d_name, source, sizeof(source)) ||
+			    dpkg_has(src, e->d_name) != 1)
 				continue;
 			info("%s is back in the %s wormhole: exporting its commands", e->d_name, src);
 			export_commands(src, e->d_name);
