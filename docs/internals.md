@@ -10,7 +10,7 @@ in [building.md](building.md); what each feature does for the user, in the
   `x86_64-wormos-linux-gnu` into `build/tools`, with target headers and
   libraries in `build/sysroot` (binutils 2.47, gcc 15.3.0, glibc 2.44, Linux
   6.18.57 headers). Finished steps are stamped in `build/stamps/`.
-- `scripts/build-kernel.sh` builds Linux 6.18.64 LTS (the toolchain keeps
+- `scripts/build-kernel.sh` builds Linux 6.18.67 LTS (the toolchain keeps
   the 6.18.57 headers): x86_64_defconfig with
   `kernel/wormos.config` merged on top, out of tree in `build/kernel`, staged
   as the package `build/pkgs/linux`. The build warns about any option in the
@@ -456,7 +456,11 @@ initramfs inside LUKS.
   installed whose content, mode and owner are what the new version ships
   is left in place (`unchanged_file`): the package's copy is still read
   and checked, but nothing is written, so the file keeps sharing its
-  blocks with the snapshots and no hook runs for it.
+  blocks with the snapshots and no hook runs for it. A change applied to
+  the running system (live apply, since 1.20) keeps them too: `live_copy`
+  skips a file whose staged copy is still the same inode (the staged root
+  is a snapshot of the running one) with the same size, mode, owner and
+  times. Up to 1.20 it copied every file of the package.
 - `src/wh/`: `wh.c` (commands, transactions), `repo.c` (index, signatures,
   downloads via curl), `db.c` (installed database), `pkg.c` (tar reader using
   openat2 `RESOLVE_IN_ROOT`, capabilities, groups), `sig.c` and `wsign.c`
@@ -719,7 +723,15 @@ initramfs inside LUKS.
   live, with no restart.
 - `whc NAME CMD`: for a normal user, a user namespace mapping only their uid
   plus a mount namespace; for root, a mount namespace only (helpers in
-  `src/common/ns.c`). It shares `/dev`, `/proc`, `/sys`, `/tmp`, `/home`,
+  `src/common/ns.c`). wh's package changes (`whc --root`) get a 1 MiB
+  tmpfs `/dev` with only null, zero, full, random, urandom, tty, ptmx,
+  `/dev/pts` and a `/dev/shm`, and a read-only `/sys` and `/proc/sys`
+  (`mount_setattr` with `AT_RECURSIVE`): until 1.21 maintainer scripts ran
+  against the host's devices, and installing fwupd (udev, systemd) gave
+  `/dev/kvm` and `/dev/vhost-vsock` Debian's kvm group (mode 0660, a GID
+  the host lacks), so `bh open --vm` failed until the next boot. A guard
+  against accidents only; `--host-devices` keeps the host's (worm
+  firmware). Otherwise it shares `/dev`, `/proc`, `/sys`, `/tmp`, `/home`,
   `/run`, resolv.conf, hosts, passwd and group (user mode) and the host
   network. `$SHELL` becomes `/bin/sh` when it names a shell the container
   lacks (WormOS's zsh), or `script`, `make` and editors could not run
@@ -1134,6 +1146,16 @@ initramfs inside LUKS.
   set once at the start. Inside the guest nothing is filtered (its own
   kernel), so 32-bit programs and `modify_ldt` work there, unlike in a
   namespace blackhole: that is where Wine runs Windows programs.
+  kvmtool's 9p server gave the guest the host's inode numbers as they
+  are, but a blackhole's tree spans several btrfs subvolumes, whose roots
+  all have inode 256: the guest saw the wormhole's `/usr` as the same
+  directory as `/`, and Wine, which finds its drive letters by comparing
+  inode numbers, looked for its data in `/share/wine`. The kvmtool recipe
+  patches the server to put a per-device index in the top 16 bits of each
+  file ID (`9p-qid-per-device.patch`; the root's device keeps index 0).
+- When a blackhole's command ends with 128 + SIGSYS (the seccomp filter
+  killed it), bh names the usual cause: a 32-bit program, which only runs
+  with `--vm`.
 - `bh put` opens the sources first, then (as the blackhole's ID for root)
   creates each file in the inbox with `O_CREAT|O_EXCL|O_NOFOLLOW`: the
   blackhole may be running and controls what is in there. A running VM's
@@ -1259,7 +1281,7 @@ initramfs inside LUKS.
   link a package left there cannot lead root to the host's files). Each run mounts efivarfs if
   needed and the EFI system partition (partition 1 of the disk under
   `/dev/wormos-root`, through the LUKS device's slave when encrypted) at
-  `/run/worm/esp`, then runs `whc --root --bind /run/worm/esp:/boot/efi
+  `/run/worm/esp`, then runs `whc --root --host-devices --bind /run/worm/esp:/boot/efi
   --bind /run/udev:/run/udev debian fwupdtool get-devices` (`check`:
   `refresh --force` then `get-updates`; `update`: `refresh --force` then
   `update`). Capsule updates on real hardware are untested.
@@ -1662,6 +1684,11 @@ initramfs inside LUKS.
   button opens the menu. `autostart` starts swaybg with the wallpaper
   (2560x1440, drawn at build time with pycairo by `wallpaper.py`) and, once
   per user, a welcome terminal showing the full guide (`welcome --full`).
+- `/usr/bin/xdg-terminal-exec` (GLib runs it for `Terminal=true` entries)
+  runs `foot -o main.login-shell=no -- PROGRAM ARGS`. Up to 1.20 the `--`
+  was missing, so foot took a program's options for its own, and foot.ini's
+  `login-shell=yes` started the program as `-ncdu`, which ncdu parses as
+  options: Disk usage (`ncdu --color dark`) never opened.
 - foot starts login shells, so every new terminal reads `/etc/profile`;
   `/etc/profile.d/motd.sh` runs `welcome` (system details, main commands
   and a random line from `/usr/share/wormos/tips`) in interactive shells

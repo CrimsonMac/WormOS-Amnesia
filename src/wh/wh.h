@@ -24,7 +24,7 @@
 #define NAME_MAX_LEN    64
 #define VERSION_MAX_LEN 64
 #define DESC_MAX_LEN    256
-#define DEPS_MAX_LEN    512
+#define DEPS_MAX_LEN    4096    /* longer lists are refused, not cut */
 
 /* A package as listed in the index or recorded in the database. */
 struct package {

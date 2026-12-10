@@ -92,6 +92,11 @@ CHECKS = [
      "-e 'GUID' -e 'No detected devices' -e 'UEFI' /tmp/fw.log; grep -c EspLocation=/boot/efi "
      "/var/lib/wormholes/debian/etc/fwupd/fwupd.conf; grep -c ' /run/worm/esp ' /proc/mounts",
      r"^status=\d+\n[1-9]\d*\n1\n0$"),
+    # Package scripts (udev, systemd came with fwupd) run without the
+    # host's devices: /dev/kvm keeps the host's group and mode.
+    ("host devices untouched by package scripts",
+     "stat -c '%a %G' /dev/kvm /dev/vhost-vsock; whc --root debian ls /dev | tr '\\n' ' '",
+     r"^666 kvm\n666 kvm\n(?!.*\bkvm\b).*\bnull\b"),
     # Wayland programs from wormholes appear on the desktop: here a
     # headless compositor, run by the user, and Debian's event viewer.
     ("wayland program from debian", "wh -y install --from debian wev 2>&1 | tail -3",
@@ -138,7 +143,10 @@ CHECKS = [
     ("i386 added once", "whc debian dpkg --print-foreign-architectures", r"^i386$"),
     ("32-bit system calls refused in a namespace blackhole",
      "bh open --from debian -- sh -c 'WINEDEBUG=-all wine C:\\\\windows\\\\syswow64\\\\cmd.exe "
-     "/c echo x' 2>&1 | tail -1", r"Bad system call"),
+     "/c echo x' 2>&1 | tail -2", r"Bad system call(.|\n)*bh open --vm"),
+    ("64-bit windows program beside wine32 in a namespace blackhole",
+     "bh open --from debian -- sh -c 'WINEDEBUG=-all /usr/lib/wine/wine64 cmd /c echo win64 ns' "
+     "2>/dev/null", r"^win64 ns\s*$"),
     ("32-bit windows program in a virtual machine",
      "bh open --vm --from debian --memory 1G -- sh -c 'WINEDEBUG=-all wine "
      "C:\\\\windows\\\\syswow64\\\\cmd.exe /c echo win32 ok' 2>/dev/null",

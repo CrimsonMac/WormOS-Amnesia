@@ -429,9 +429,10 @@ WIRELESS_CHECKS = [
     ("regulatory database shipped and signed",
      "ls /usr/lib/firmware/regulatory.db /usr/lib/firmware/regulatory.db.p7s | wc -l", r"^2$"),
     ("simulated radios appear",
+     # Radios, not interfaces: iwd deletes and recreates the interfaces.
      "modprobe mac80211_hwsim radios=2 && for i in $(seq 20); do "
-     "[ $(ls -d /sys/class/net/wlan* 2>/dev/null | wc -l) -ge 2 ] && break; sleep 1; done; "
-     "ls -d /sys/class/net/wlan* | wc -l", r"^2$"),
+     "[ $(ls -d /sys/class/ieee80211/phy* 2>/dev/null | wc -l) -ge 2 ] && break; sleep 1; done; "
+     "ls -d /sys/class/ieee80211/phy* | wc -l", r"^2$"),
     ("iwd sees both", "for i in $(seq 20); do iwctl device list 2>/dev/null | grep -c station "
      "| grep -q 2 && break; sleep 1; done; iwctl device list | grep -c station", r"^2$"),
     ("an access point with a passphrase", "worm fw allow 67/udp > /dev/null; "
@@ -654,6 +655,12 @@ TOOL_CHECKS = [
     ("whois, traceroute, ethtool", "whois --version | head -1; traceroute --version; "
      "ethtool --version", r"^Version 5\.6(.|\n)*traceroute.*2\.1(.|\n)*ethtool version 7"),
     ("the standard edition's package", "wh list | grep -c '^wormos-standard '", r"^1$"),
+    # Every program the edition recommends is there (wh before 1.21 cut
+    # long lists, and the last one, tool-menus, never arrived).
+    ("every recommended program installed",
+     "for p in $(cat /usr/share/wormos/editions/standard); do [ -d /usr/lib/wh/db/$p ] || "
+     "echo missing $p; done; echo checked",
+     r"^checked$"),
     ("btop, mc, fastfetch, gdb", "btop --version | head -1; mc --version | head -1; "
      "fastfetch --version; gdb --version | head -1",
      r"^btop version: \S*1\.4\.\d+(.|\n)*GNU Midnight Commander 4\.8(.|\n)*fastfetch 2\.(.|\n)*GNU gdb"),

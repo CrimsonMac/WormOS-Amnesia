@@ -4,7 +4,7 @@
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/secureboot.sh"
 
-LINUX=linux-6.18.64
+LINUX=linux-6.18.67
 KOBJ=$BUILD/kernel
 
 [ -x "$TOOLS/bin/$TARGET-gcc" ] || die "toolchain missing, run scripts/build-toolchain.sh first"
@@ -80,7 +80,7 @@ cp "$KOBJ/.config" "$PKGDIR/linux/boot/config-$kver"
 ln -sfn "vmlinuz-$kver" "$PKGDIR/linux/boot/vmlinuz"
 kmake INSTALL_MOD_PATH="$PKGDIR/linux/usr" INSTALL_MOD_STRIP=1 modules_install
 rm -f "$PKGDIR/linux/usr/lib/modules/$kver/build"
-pkginfo linux "${LINUX#linux-}" 11 "The Linux kernel and modules"
+pkginfo linux "${LINUX#linux-}" 1 "The Linux kernel and modules"
 tree_hash "$PKGDIR/linux" > "$CACHE/linux.out"
 echo "$key" > "$CACHE/linux.key"
 

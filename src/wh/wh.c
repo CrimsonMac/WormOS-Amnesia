@@ -351,6 +351,21 @@ static int live_copy(const char *type, const char *path)
 		}
 		return 0;
 	}
+	/* The staged root is a snapshot of the running one: a file wh left
+	 * alone there (same content in the new version) is still the same
+	 * inode, and stays as it is here too. */
+	{
+		struct stat cur;
+
+		if (lstat(dst, &cur) == 0 && S_ISREG(cur.st_mode) && cur.st_ino == st.st_ino &&
+		    cur.st_size == st.st_size && cur.st_mode == st.st_mode &&
+		    cur.st_uid == st.st_uid && cur.st_gid == st.st_gid &&
+		    cur.st_mtim.tv_sec == st.st_mtim.tv_sec &&
+		    cur.st_mtim.tv_nsec == st.st_mtim.tv_nsec &&
+		    cur.st_ctim.tv_sec == st.st_ctim.tv_sec &&
+		    cur.st_ctim.tv_nsec == st.st_ctim.tv_nsec)
+			return 0;
+	}
 	if ((in = open(src, O_RDONLY | O_CLOEXEC)) < 0)
 		return -1;
 	snprintf(tmp, sizeof(tmp), "%s.wh-new", dst);

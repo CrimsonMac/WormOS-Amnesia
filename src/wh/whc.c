@@ -25,18 +25,31 @@
  *
  * Internal options for wh: --dir DIR (use DIR as the root instead of NAME)
  * and --bind SRC:DST (extra bind mount, repeatable).
+ *
+ * wh's package changes (--root) run the distribution's maintainer scripts
+ * as root. With the host's /dev, /sys and /proc/sys they changed the
+ * host's devices and settings: udev's and systemd's scripts gave /dev/kvm
+ * and /dev/vhost-vsock Debian's kvm group, a group the host does not
+ * have, and virtual machine blackholes could no longer start. --root
+ * therefore gets a /dev of its own with the basic devices only, and a
+ * read-only /sys and /proc/sys. This guards against accidents, not
+ * against a hostile package (root can undo it). --host-devices keeps the
+ * host's (worm firmware: fwupd talks to the hardware).
  */
 
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <sched.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <linux/mount.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include "ns.h"
@@ -120,6 +133,46 @@ static void bind(const char *src, const char *dst, unsigned long flags, int opti
 {
 	if (ns_bind(root_dir, src, dst, flags) < 0 && !optional)
 		die("cannot mount %s in the wormhole: %s", dst, strerror(errno));
+}
+
+/* Make a mount in the wormhole and everything mounted below it read-only. */
+static void read_only_tree(const char *dst)
+{
+	struct mount_attr attr = { .attr_set = MOUNT_ATTR_RDONLY };
+	char target[PATH_MAX];
+
+	snprintf(target, sizeof(target), "%s%s", root_dir, dst);
+	if (syscall(SYS_mount_setattr, -1, target, AT_RECURSIVE, &attr, sizeof(attr)) < 0)
+		die("cannot make %s read-only in the wormhole: %s", dst, strerror(errno));
+}
+
+/* A /dev for package changes: the basic devices, terminals and /dev/shm. */
+static void private_dev(void)
+{
+	static const char *const nodes[] = { "/dev/null", "/dev/zero", "/dev/full", "/dev/random",
+					     "/dev/urandom", "/dev/tty", "/dev/ptmx", NULL };
+	static const char *const links[][2] = { { "/proc/self/fd", "fd" },
+						{ "/proc/self/fd/0", "stdin" },
+						{ "/proc/self/fd/1", "stdout" },
+						{ "/proc/self/fd/2", "stderr" } };
+	char target[PATH_MAX], path[PATH_MAX + 16];
+
+	snprintf(target, sizeof(target), "%s/dev", root_dir);
+	mkdir(target, 0755);
+	if (mount("tmpfs", target, "tmpfs", MS_NOSUID | MS_NOEXEC, "mode=755,size=1m") < 0)
+		die("cannot mount /dev in the wormhole: %s", strerror(errno));
+	for (int i = 0; nodes[i]; i++)
+		bind(nodes[i], nodes[i], 0, 1);
+	bind("/dev/pts", "/dev/pts", 0, 1);
+	snprintf(path, sizeof(path), "%s/shm", target);
+	if (mkdir(path, 01777) < 0 ||
+	    mount("tmpfs", path, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777") < 0)
+		die("cannot mount /dev/shm in the wormhole: %s", strerror(errno));
+	for (size_t i = 0; i < sizeof(links) / sizeof(links[0]); i++) {
+		snprintf(path, sizeof(path), "%s/%s", target, links[i][1]);
+		if (symlink(links[i][0], path) < 0)
+			die("cannot link %s in the wormhole: %s", path, strerror(errno));
+	}
 }
 
 /* Folders that are the same inside a wormhole as outside. */
@@ -225,12 +278,14 @@ int main(int argc, char **argv)
 {
 	const char *binds[MAX_BINDS], *dir = NULL, *name;
 	char cwd[PATH_MAX], target[PATH_MAX + 16];
-	int as_root = 0, nbinds = 0, i = 1;
+	int as_root = 0, host_devices = 0, nbinds = 0, i = 1;
 	struct stat st;
 
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (strcmp(argv[i], "--root") == 0) {
 			as_root = 1;
+		} else if (strcmp(argv[i], "--host-devices") == 0) {
+			host_devices = 1;
 		} else if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) {
 			dir = argv[++i];
 		} else if (strcmp(argv[i], "--bind") == 0 && i + 1 < argc && nbinds < MAX_BINDS) {
@@ -246,8 +301,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: whc [--root] NAME COMMAND [ARGS...]\n");
 		return 2;
 	}
-	if ((as_root || dir || nbinds) && geteuid() != 0)
-		die("--root, --dir and --bind are for root (wh)");
+	if ((as_root || dir || nbinds || host_devices) && geteuid() != 0)
+		die("--root, --dir, --bind and --host-devices are for root (wh)");
 
 	if (dir) {
 		snprintf(root_dir, sizeof(root_dir), "%s", dir);
@@ -293,9 +348,19 @@ int main(int argc, char **argv)
 	if (mount(root_dir, root_dir, NULL, MS_BIND | MS_REC, NULL) < 0)
 		die("cannot mount the wormhole: %s", strerror(errno));
 
-	bind("/dev", "/dev", 0, 0);
-	bind("/proc", "/proc", 0, 0);
-	bind("/sys", "/sys", 0, 0);
+	if (as_root && !host_devices) {
+		private_dev();
+		bind("/proc", "/proc", 0, 0);
+		bind("/proc/sys", "/proc/sys", 0, 0);
+		read_only_tree("/proc/sys");
+		bind("/proc/sysrq-trigger", "/proc/sysrq-trigger", MS_RDONLY, 1);
+		bind("/sys", "/sys", 0, 0);
+		read_only_tree("/sys");
+	} else {
+		bind("/dev", "/dev", 0, 0);
+		bind("/proc", "/proc", 0, 0);
+		bind("/sys", "/sys", 0, 0);
+	}
 	bind("/etc/resolv.conf", "/etc/resolv.conf", MS_RDONLY, 1);
 	bind("/etc/hosts", "/etc/hosts", MS_RDONLY, 1);
 	if (!as_root) {
@@ -336,7 +401,12 @@ int main(int argc, char **argv)
 	 * are the same inside. Elsewhere the program would see the
 	 * container's folder of that name, or none: say so. */
 	snprintf(target, sizeof(target), "%s", cwd);
-	if (!as_root && !dir && !shared(cwd))
+	/* The home folder itself is no surprise with a private home: the
+	 * program starts in the wormhole's own home there, which holds the
+	 * shared folders (terminals open in the home folder, so a note there
+	 * would come with every command). */
+	if (!as_root && !dir && !shared(cwd) &&
+	    !(private_home && getenv("HOME") && strcmp(cwd, getenv("HOME")) == 0))
 		fprintf(stderr, "whc: %s is not shared with the %s wormhole; "
 			"programs there see its own files (%s, /tmp, /mnt and /media are shared)\n",
 			cwd, name, private_home ? "Documents, Downloads, Desktop, Workspace" : "home");

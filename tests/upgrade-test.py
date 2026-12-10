@@ -31,6 +31,25 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOG = os.path.join(ROOT, "build", "upgrade.log")
 
 
+def upgrade(con, repo):
+    """Run wh upgrade; return its output up to the next login prompt.
+
+    Systems before 1.20 restart by themselves after a change; 1.20 and
+    later wait for a restart, which worm restart starts."""
+    con.send(f"wh --repo {repo} -y upgrade\n")
+    deadline = time.time() + 1800
+    while time.time() < deadline:
+        if b"Restart to finish" in con.buf and con.buf.rstrip().endswith(b"#"):
+            out = con.expect("Restart to finish", 5)
+            con.send("worm restart\n")
+            return out + con.expect("login:", 600)
+        if b"login:" in con.buf:
+            return con.expect("login:", 5)
+        if not con._read(1) and con.proc.poll() is not None:
+            break
+    raise TimeoutError("timed out waiting for the upgrade")
+
+
 def load(name, file):
     spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "tests", file))
     module = importlib.util.module_from_spec(spec)
@@ -59,6 +78,12 @@ AFTER_CHECKS = [
      "a=$(wh list | awk '$1 == \"wh\" {{print $2}}'); "
      "b=$(wh --repo {repo} info wh | sed -n 's/^Version: *//p'); "
      "[ -n \"$a\" ] && [ \"$a\" = \"$b\" ] && echo same $a", r"^same 0\.1\.0-\d+$"),
+    # Every program the edition recommends (1.21: older wh cut the list,
+    # and tool-menus, its last entry, never arrived).
+    ("every recommended program installed",
+     "for p in $(cat /usr/share/wormos/editions/standard); do [ -d /usr/lib/wh/db/$p ] || "
+     "grep -qx \"$p\" /usr/lib/wh/declined 2>/dev/null || echo missing $p; done; echo checked",
+     r"^checked$"),
     # Applets that busybox gave up: their packages must have taken over.
     ("replaced commands still there",
      "for c in less tar cpio unzip xz unxz bzip2 bzcat tree lsof vi xxd strings; do "
@@ -178,9 +203,9 @@ def main():
             out = con.run(f"wh --repo {repo} update", 120)
             check("package index fetched", "Package index updated" in out, out)
 
-            con.send(f"wh --repo {repo} -y upgrade\n")
-            out = con.expect("login:", 1800)
-            check("upgrade applied", "applied the package change" in out, out[-1500:])
+            out = upgrade(con, repo)
+            check("upgrade applied", "applied the package change" in out or
+                  "Restart to finish" in out, out[-1500:])
             root_login(con)
             # Releases before the edition package (1.8) upgrade with their
             # own wh, which does not know it: the next upgrade, with the new
@@ -189,8 +214,7 @@ def main():
             if "has-edition" in out:
                 check("second upgrade not needed", True)
             else:
-                con.send(f"wh --repo {repo} -y upgrade\n")
-                out = con.expect("login:", 1800)
+                out = upgrade(con, repo)
                 check("second upgrade brings the edition's programs",
                       "wormos-standard" in out and "applied the package change" in out,
                       out[-1500:])

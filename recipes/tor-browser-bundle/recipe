@@ -1,13 +1,12 @@
 name=tor-browser-bundle
-version=16.0.1
-release=3
+version=16.0.4
 description="Tor Browser itself, copied into each user's home on its first start"
 depends=(tor-browser-runtime)
 # Signed by the Tor Browser Developers (primary key
 # EF6E286DDA85EA2A4BA7DE684E2C6E8793298290, signing subkey
 # 022DA248432D2A0E0F54E65E316C1FACD62D07D9).
 source=(https://dist.torproject.org/torbrowser/$version/tor-browser-linux-x86_64-$version.tar.xz)
-sha256=(5b36ad610c20c81faa72caf27d1cd3a11f14a327c320b4cec581400016ba78b0)
+sha256=(8c2a2a21b697264e5e6fdd9d0646429db14672d2c0d0b4dae3b5c93dca121855)
 noextract=1
 
 # The bundle goes to /opt, untouched: outside /usr, so wpack neither strips

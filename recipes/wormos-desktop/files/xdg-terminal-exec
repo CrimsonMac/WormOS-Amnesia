@@ -2,4 +2,8 @@
 # Runs a program in a terminal: GLib uses this for desktop entries with
 # Terminal=true (htop, vim and the like).
 [ "${1:-}" = -e ] && shift
-exec foot "$@"
+# "--" ends foot's own options: without it foot took the program's
+# (ncdu --color dark) for its own. And no login shell: foot would start
+# the program as "-ncdu", and ncdu reads that name as options (-n -c ...)
+# and exits.
+exec foot -o main.login-shell=no -- "$@"

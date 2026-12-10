@@ -183,15 +183,20 @@ def main():
                     "worm lock >/dev/null 2>&1; echo done")
             out = con.run(f"wh --repo {repo} update", 120)
             check("index with deltas accepted", "Package index updated" in out, out)
-            con.send(f"wh --repo {repo} -y upgrade\n")
-            out = con.expect("login:", 1800)
+            # Since 1.20 a change that no running program uses applies at
+            # once; one that cannot waits for worm restart.
+            out = con.run(f"wh --repo {repo} -y upgrade", 1800)
             check("all three as changes only first", "3 as changes only" in out, out[-2000:])
             check("less as its full package (a file was changed here)",
                   "less: files of the installed version were changed" in out, out[-2000:])
-            check("upgrade applied", "applied the package change" in out, out[-1500:])
-            con.send("root\n")
-            con.expect("# ", 60)
-            con.send("exec /bin/sh\n")
+            if "Restart to finish" in out:
+                con.send("worm restart\n")
+                out += con.expect("login:", 600)
+                con.send("root\n")
+                con.expect("# ", 60)
+                con.send("exec /bin/sh\n")
+            check("upgrade applied", "ready to use now" in out or
+                  "applied the package change" in out, out[-1500:])
             out = con.run("wh list | grep -E '^(zsh|tree|less) '")
             check("new versions installed",
                   all(re.search(rf"^{n}\s+{re.escape(index[n]['version'])}\b", out, re.M)

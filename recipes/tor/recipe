@@ -1,6 +1,5 @@
 name=tor
-version=0.4.9.17
-release=3
+version=0.4.9.18
 description="Anonymity network client (worm anon)"
 depends=(glibc openssl libevent zlib zstd)
 users=(tor)
@@ -8,7 +7,7 @@ users=(tor)
 # (B74417EDDF22AC9F9E90F49142E86A2A11F48D36) and Alexander Færøy
 # (1C1BC007A9F607AA8152C040BEA7B180B1491921).
 source=(https://dist.torproject.org/tor-$version.tar.gz)
-sha256=(ff372c41ee7013557fe5b7acd96c909950b27a7959c59fcb87c02591682fabe2)
+sha256=(d40321e3b9fadd8783e2c9d1606586592f2c65184b1c6e81d1fbe3fd586cdc59)
 
 build() {
 	# A client only: no relay or directory authority code. The tool name

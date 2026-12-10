@@ -208,6 +208,7 @@ static int fwupdtool(char *const args[])
 
 	argv[n++] = "whc";
 	argv[n++] = "--root";
+	argv[n++] = "--host-devices";
 	argv[n++] = "--bind";
 	argv[n++] = ESP_DIR ":/boot/efi";
 	argv[n++] = "--bind";

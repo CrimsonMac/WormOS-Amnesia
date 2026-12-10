@@ -1,0 +1,50 @@
+--- a/virtio/9p.c
++++ b/virtio/9p.c
+@@ -10,6 +10,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <fcntl.h>
++#include <pthread.h>
+ #include <sys/stat.h>
+ #include <sys/sysmacros.h>
+ #include <unistd.h>
+@@ -92,10 +93,38 @@
+ 	return new;
+ }
+ 
++/*
++ * The guest takes qid.path as the inode number, but the shared tree can
++ * span several file systems (btrfs subvolumes all have inode 256 at their
++ * root), so the same inode number on two devices must not give the same
++ * qid. Each device seen gets a small index in the top 16 bits; the first
++ * one (the shared root's) keeps its inode numbers as they are.
++ */
++static u64 qid_path(struct stat *st)
++{
++	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++	static dev_t devs[65536];
++	static unsigned int ndevs;
++	unsigned int i;
++
++	if (st->st_ino >> 48)
++		return st->st_ino;
++	pthread_mutex_lock(&lock);
++	for (i = 0; i < ndevs; i++)
++		if (devs[i] == st->st_dev)
++			break;
++	if (i == ndevs && ndevs < 65536)
++		devs[ndevs++] = st->st_dev;
++	pthread_mutex_unlock(&lock);
++	if (i == 65536)
++		return st->st_ino;
++	return (u64)i << 48 | st->st_ino;
++}
++
+ static void stat2qid(struct stat *st, struct p9_qid *qid)
+ {
+ 	*qid = (struct p9_qid) {
+-		.path		= st->st_ino,
++		.path		= qid_path(st),
+ 		.version	= st->st_mtime,
+ 	};
+ 

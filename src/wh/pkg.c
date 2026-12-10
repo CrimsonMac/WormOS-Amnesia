@@ -109,8 +109,10 @@ int parse_pkginfo(const char *text, struct package *p)
 	while (line && *line) {
 		const char *end = strchr(line, '\n');
 		size_t n = end ? (size_t)(end - line) : strlen(line);
-		char buf[1024], *eq, *key, *val;
+		char buf[DEPS_MAX_LEN], *eq, *key, *val;
 
+		if (n >= sizeof(buf))
+			return -1;      /* refused rather than cut */
 		snprintf(buf, sizeof(buf), "%.*s", (int)n, line);
 		line = end ? end + 1 : NULL;
 		if (!(eq = strchr(buf, '=')))

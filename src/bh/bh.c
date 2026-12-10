@@ -456,6 +456,14 @@ static int cmd_open(const char *name, const struct opts *o, int given, char *con
 			"Exit the shell to leave. 'bh open NAME' in another terminal joins it.");
 
 	code = box_run(&b, o, argv);
+	/* The seccomp filter ends a process that makes a refused call (most
+	 * often a 32-bit program, such as Wine's 32-bit loader once wine32 is
+	 * installed): say where such programs can run. */
+	if (code == 128 + SIGSYS && !o->vm)
+		fprintf(stderr, "bh: a program was stopped for a system call blackholes refuse; "
+			"32-bit programs run only in virtual machine blackholes (bh open --vm). "
+			"With wine32 installed, run 64-bit Windows programs here with "
+			"/usr/lib/wine/wine64.\n");
 	if (display >= 0) {
 		close(display);
 		waitpid(display_pid, NULL, 0);

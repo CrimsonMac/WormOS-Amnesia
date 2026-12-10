@@ -119,7 +119,14 @@ for f; do
   # Close what it started.
   ps -o pid,user | awk '$2 == "tester" {print $1}' | sort > /tmp/probe-now
   for p in $(comm -13 /tmp/probe-procs /tmp/probe-now); do kill -9 "$p" 2>/dev/null; done
-  sleep 1
+  # Wait until its windows are gone: the next entry's window may have the
+  # same title (a terminal's "foot") and would not count as new.
+  i=0
+  while [ $i -lt 10 ]; do
+    sleep 1; i=$((i + 1))
+    /tmp/in-session /tmp/toplevels | sort > /tmp/probe-after
+    cmp -s /tmp/probe-before /tmp/probe-after && break
+  done
 done
 """
 
@@ -341,7 +348,9 @@ def main():
             out = con.run("ls /var/lib/wormholes/debian/usr/share/doc/ | wc -l")
             check("documentation kept in wormholes", re.search(r"^\d{2,}", out), out)
 
-            # Every menu entry, as the launcher starts it.
+            # Every menu entry, as the launcher starts it. Welcome opened at
+            # the first login and keeps one window: close it first.
+            con.run("pkill -x wormos-welcome; sleep 1")
             entries = con.run("ls /usr/local/share/applications/*.desktop "
                               "/usr/share/applications/*.desktop").split()
             report.write("# Menu entries\n")

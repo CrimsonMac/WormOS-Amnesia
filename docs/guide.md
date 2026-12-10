@@ -995,7 +995,9 @@ without Windows:
   whatever breaks out of Wine still only has the guest's kernel. Without
   `wine32`, 64-bit programs also run in a plain namespace blackhole
   (`bh open --from debian`), which starts faster but shares the kernel
-  with the host. Add `--net` only to watch a sample talk; it never
+  with the host; with `wine32` installed, start them there with
+  `/usr/lib/wine/wine64` instead of `wine` (Debian's `wine` always picks
+  the 32-bit loader then, and bh says so when the filter stops it). Add `--net` only to watch a sample talk; it never
   reaches your local network.
 - Measured in a nested test VM: Wine's `cmd.exe` answers in about 3 s in
   a namespace blackhole and 20 to 30 s in a virtual machine the first

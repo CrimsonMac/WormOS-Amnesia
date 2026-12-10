@@ -84,8 +84,9 @@ jobs:
           grep -q 'no WormOS toolchain' tagged/tests/desktop-test.py ||
             cp tests/desktop-test.py tagged/tests/desktop-test.py
           # Releases before 1.16 had no upgrade test against the published
-          # repository.
-          grep -q -- '--published' tagged/tests/upgrade-test.py ||
+          # repository, and before 1.21 it did not restart a system that
+          # waits for a restart after the upgrade (1.20 and later).
+          grep -q 'def upgrade(con, repo)' tagged/tests/upgrade-test.py ||
             cp tests/upgrade-test.py tagged/tests/upgrade-test.py
       - name: Download and check the image
         if: matrix.asset

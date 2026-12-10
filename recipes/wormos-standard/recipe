@@ -1,12 +1,14 @@
 name=wormos-standard
-version=1.11
+version=1.12
 description="The standard WormOS edition: the programs it comes with, beyond the base system"
 # Recommended rather than required: each program can still be removed on
 # its own (wh remembers it and does not bring it back). A new release adds
-# its new programs here, and upgrades install them.
+# its new programs here, and upgrades install them. Upgrades run the
+# installed wh, and wh before 1.21 read at most 511 characters of this
+# list: keep it shorter (no packages that come as dependencies anyway).
 recommends=(wormos-installer
-	# Tor and Tor Browser.
-	libevent tor tor-browser tor-browser-runtime tor-browser-bundle
+	# Tor and Tor Browser (libevent and the runtime come as dependencies).
+	tor tor-browser tor-browser-bundle
 	# Shells, terminal and editors.
 	bash less vim htop btop tmux screen mc fastfetch file tree ncdu jq bc
 	# Full versions of BusyBox's commands.
