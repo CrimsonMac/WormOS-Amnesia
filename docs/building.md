@@ -208,8 +208,29 @@ On a Windows PC, from WSL: `make test-qemu-windows` boots the image in
 QEMU for Windows, which it expects under `D:\qemu` (see
 `docs/internals.md`, Tests).
 
-Building the disk image uses `sudo` for one step (applying file ownership
-before `mkfs.btrfs`); everything else runs as a normal user.
+## Image assembly in Distrobox
+
+Run the build as a normal user. By default, `scripts/mkimage.sh` uses
+`sudo` to prepare a temporary copy with real file owners and create the
+Btrfs filesystem. This step is shared by disk images, ISOs and releases.
+
+If the build shell inherits `NoNewPrivs: 1` (check `/proc/self/status`),
+`sudo` cannot change users. In a trusted Distrobox managed by rootless
+Podman, select the container's root user for that step only. For example,
+from inside the running box:
+
+```sh
+WORMOS_IMAGE_ROOT=podman make image iso
+```
+
+This requires `CONTAINER_ID` and `distrobox-host-exec` from Distrobox,
+host Podman access and the same checkout path in the container. The
+script checks that Podman is rootless before using `podman exec -u root`
+in the current box. Use a trusted checkout and build tree, since the box
+shares files with the host. No Podman socket mount or change to sudoers
+is needed. Unset the variable or set it to `sudo` for the default path.
+
+## Build cache and signing
 
 The first build compiles the toolchain and takes a while. Later builds reuse
 it, and rebuild only the packages whose recipe, sources or dependencies

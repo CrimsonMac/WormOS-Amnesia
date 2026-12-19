@@ -10,9 +10,16 @@ time these entries move into [docs/history.md](docs/history.md). See
 Claim an area here before starting work on it. Name the files or parts,
 the goal, and the date. Remove the entry when the work is done.
 
-- 2026-12-20 (CrimsonMac): Build scripts, image assembly documentation and QEMU checks for rootless Podman builds.
+- (none)
 
 ## Done
+
+- 2026-12-20: Added optional rootless Podman image assembly for Distrobox
+  builds where NoNewPrivs blocks sudo. Tested local 1.21 release builds
+  from existing packages, signature verification, failure cleanup, lint
+  and QEMU (standard and Barebones live installs 19/19 each, Barebones
+  12/12, Secure Boot 5/5). The default sudo path was not exercised here.
+  No package changes or new release.
 
 - 2026-12-20: Documentation of the whole project history and of the
   working rules: `docs/history.md`, `docs/decisions.md`,

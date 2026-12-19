@@ -12,7 +12,7 @@
 #
 # Each partition is built as a separate file and then written into the
 # disk image, so no loop devices are needed. Building the btrfs needs root
-# (sudo) for one step: mkfs.btrfs reads file owners in a way fakeroot cannot
+# for one step: mkfs.btrfs reads file owners in a way fakeroot cannot
 # intercept, so the owners and modes fakeroot recorded are applied for real
 # to a temporary copy of the tree first.
 #
@@ -58,9 +58,29 @@ DISK_GUID=$(new_uuid disk)
 # The ESP's FAT volume ID, which GRUB for BIOS searches for (as XXXX-XXXX).
 ESP_ID=$(new_uuid esp-id | cut -c1-8 | tr a-f A-F)
 
-TMP=$BUILD/image
-sudo rm -rf "$TMP"
-mkdir -p "$TMP" "$OUT"
+# Only the Btrfs staging copy and filesystem creation need real owners.
+# In Distrobox, ask the host's rootless Podman to run these operations
+# in this same container. Keep the normal build environment unprivileged.
+case ${WORMOS_IMAGE_ROOT:-sudo} in
+sudo) image_root=(sudo) ;;
+podman)
+	[ -n "${CONTAINER_ID:-}" ] || die "Podman image assembly requires Distrobox"
+	[ "$(distrobox-host-exec podman info --format '{{.Host.Security.Rootless}}')" = true ] ||
+		die "image assembly requires rootless Podman"
+	image_root=(distrobox-host-exec podman exec -u root "$CONTAINER_ID")
+	;;
+*) die "WORMOS_IMAGE_ROOT must be sudo or podman" ;;
+esac
+
+TMP=$(mktemp -d "$BUILD/image.XXXXXXXX")
+cleanup_image() {
+	if [ -d "$TMP/fsroot" ]; then
+		"${image_root[@]}" rm -rf -- "$TMP/fsroot"
+	fi
+	rm -rf -- "$TMP"
+}
+trap cleanup_image EXIT
+mkdir -p "$OUT"
 
 # Hardening: no merged slab caches (harder heap exploits), no debugfs, a
 # strict IOMMU (no DMA passthrough, also not before the kernel takes over).
@@ -71,13 +91,12 @@ KERNEL_CMDLINE="root=UUID=$FS_UUID rootflags=subvol=@,compress=zstd ro $HARDENIN
 
 msg "Applying file ownership"
 fakeroot -i "$STATE" -- find "$FSROOT" -printf '%U %G %m %y %P\0' > "$TMP/owners"
-sudo rm -rf "$TMP/fsroot"
-sudo cp -a "$FSROOT" "$TMP/fsroot"
-sudo python3 -I "$WORMOS_ROOT/scripts/apply-ownership.py" "$TMP/owners" "$TMP/fsroot"
+"${image_root[@]}" cp -a "$FSROOT" "$TMP/fsroot"
+"${image_root[@]}" python3 -I "$WORMOS_ROOT/scripts/apply-ownership.py" "$TMP/owners" "$TMP/fsroot"
 
 msg "Creating btrfs root filesystem"
 truncate -s $((root_size * SECTOR)) "$TMP/root.img"
-sudo mkfs.btrfs -q ${SHRINK:+--shrink} \
+"${image_root[@]}" mkfs.btrfs -q ${SHRINK:+--shrink} \
 	-L WORMOS \
 	-U "$FS_UUID" \
 	--compress zstd \
@@ -88,8 +107,7 @@ sudo mkfs.btrfs -q ${SHRINK:+--shrink} \
 	--subvol rw:@snapshots \
 	--subvol rw:@wormholes \
 	"$TMP/root.img"
-sudo rm -rf "$TMP/fsroot"
-sudo chown "$(id -u):$(id -g)" "$TMP/root.img"
+"${image_root[@]}" rm -rf -- "$TMP/fsroot"
 
 msg "Creating the boot loaders and the EFI system partition"
 # UEFI: shim, signed GRUB, MokManager and the certificate (secureboot.sh).
@@ -183,6 +201,5 @@ if [ -n "${PARTS_DIR:-}" ]; then
 	echo "$FS_UUID" > "$PARTS_DIR/fs-uuid"
 	echo "$KERNEL_CMDLINE" > "$PARTS_DIR/cmdline"
 fi
-rm -rf "$TMP"
 
 msg "Image ready: $IMAGE ($(du -h "$IMAGE" | cut -f1) used of ${DISK_MB} MiB)"

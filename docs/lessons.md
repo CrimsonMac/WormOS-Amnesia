@@ -97,6 +97,10 @@ recognise them.
   first.
 - mkfs.btrfs bypasses fakeroot; ownership is applied for real. File
   capabilities set under fakeroot do not reach the image.
+- A Distrobox shell can inherit `NoNewPrivs` even when the container's
+  init has it off. Passwordless sudo still fails. Use the
+  [rootless Podman build option](building.md#image-assembly-in-distrobox)
+  for image assembly in that case.
 - Overlayfs cannot use `/` as a lower layer from a user namespace; bind
   `/usr` and `/etc` instead.
 - Live-applied changes must leave unchanged files alone (same inode in the

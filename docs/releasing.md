@@ -30,7 +30,11 @@ the build host, because it writes fixed system paths.
 ## WormOS, step by step
 
 All build commands run in the build container (see building.md); `gh`
-runs on the host.
+runs on the host. For a rootless Distrobox where sudo is blocked,
+export `WORMOS_IMAGE_ROOT=podman` in the build shell before running
+`make release` or `make release-amnesia`. See
+[image assembly in Distrobox](building.md#image-assembly-in-distrobox).
+Signing and publishing still run as the normal user.
 
 1. **Raise versions.** Every changed package needs a higher `release=` in
    its recipe, or installed systems keep the old one (wh compares version

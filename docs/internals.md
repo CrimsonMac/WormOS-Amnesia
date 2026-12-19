@@ -96,11 +96,15 @@ in [building.md](building.md); what each feature does for the user, in the
     (`scripts/bios-boot.py` does what grub-bios-setup does, on the image
     file). That GRUB finds the ESP by its FAT volume ID and reads the same
     `grub.cfg`.
-  - It needs sudo for one step. mkfs.btrfs walks the tree with nftw, whose
-    stat calls fakeroot cannot intercept. So mkimage dumps the owners fakeroot
-    recorded (`find -printf` under fakeroot), copies the tree with sudo,
-    replays owners and then modes with `scripts/apply-ownership.py` (which
-    fails on any path without a record) and runs `sudo mkfs.btrfs` on the copy.
+  - mkfs.btrfs walks the tree with nftw, whose stat calls fakeroot cannot
+    intercept. The build user dumps the recorded owners (`find -printf`
+    under fakeroot) and creates the sparse image file. In a private
+    `build/image.XXXXXXXX` directory, root copies the tree, replays owners
+    and then modes with `scripts/apply-ownership.py` (which fails on any
+    path without a record), runs mkfs.btrfs and removes the copy. An exit
+    trap cleans up after errors. Root comes from sudo by default or from
+    the current rootless Podman container with `WORMOS_IMAGE_ROOT=podman`.
+    The build user retains ownership of the image and handles signing.
   - Identifiers and dates are derived, not random: `SOURCE_DATE_EPOCH`
     (the last commit's time unless set) and the edition give the fs UUID,
     the partition and disk GUIDs and the ESP's volume ID (SHA-256 of
