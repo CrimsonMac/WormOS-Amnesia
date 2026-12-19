@@ -103,7 +103,11 @@ This repository is WormOS with Amnesia on top: the `wormos-amnesia` package
 ([`src/amnesia`](src/amnesia)), the start screen in the login screen, its
 plan and tests. Everything else comes from WormOS, merged regularly; its
 documentation applies here too: [user guide](docs/guide.md),
-[building and testing](docs/building.md), [internals](docs/internals.md).
+[building and testing](docs/building.md), [internals](docs/internals.md),
+[development rules](docs/development.md), [releasing](docs/releasing.md).
+What each Amnesia release added is in
+[docs/amnesia-history.md](docs/amnesia-history.md); Amnesia-specific work
+in progress is in [AMNESIA-CHANGES.md](AMNESIA-CHANGES.md).
 
 ```sh
 make iso-amnesia                               # out/wormos-amnesia.iso
