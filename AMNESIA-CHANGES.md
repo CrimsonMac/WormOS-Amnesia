@@ -12,9 +12,16 @@ left. At release time these lines move into
 Claim an area here before starting work on it. Name the files or parts,
 the goal and the date. Remove the entry when the work is done.
 
-- 2026-12-20 (CrimsonMac): Build scripts, image assembly documentation and QEMU checks for rootless Podman builds.
+- (none)
 
 ## Done
+
+- 2026-12-20: Merged rootless Podman image assembly for builds where
+  sudo is blocked. Use `WORMOS_IMAGE_ROOT=podman make release-amnesia
+  VERSION=X` in Distrobox (see [building.md](docs/building.md#image-assembly-in-distrobox)).
+  Rebuilt 1.21 locally from existing packages, verified the checksums,
+  update manifest and version signature, and passed 51/51 release checks
+  in QEMU. No new release or Amnesia-specific changes needed.
 
 - 2026-12-20: `docs/amnesia-history.md` and this file. WormOS's new
   documentation merged. No code changes.
