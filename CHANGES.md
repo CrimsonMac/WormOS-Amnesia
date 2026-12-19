@@ -10,7 +10,7 @@ time these entries move into [docs/history.md](docs/history.md). See
 Claim an area here before starting work on it. Name the files or parts,
 the goal, and the date. Remove the entry when the work is done.
 
-- (none)
+- 2026-12-20 (CrimsonMac): Build scripts, image assembly documentation and QEMU checks for rootless Podman builds.
 
 ## Done
 
