@@ -117,6 +117,14 @@ does, and what comes next. It ships as
   from, only if that is a USB stick (a disc cannot be rewritten). In a
   test (`tests/amnesia-update-test.py`) with 3 MB changed and data shifted
   in the middle, it reused 99% of the blocks.
+- **Update recovery (1.21).** A failed download can leave
+  `/var/cache/amnesia-update/new.iso` in memory until a retry or
+  shutdown. With the synthetic test server returning 404 for ISO
+  requests, the 53 MiB target retained 49,274,880 allocated bytes.
+  The simulated stick stayed unchanged and retrying succeeded. Clean
+  up incomplete downloads on failure and test available space before
+  writing. Once writing begins, a power loss can interrupt the update.
+  There is no automatic rollback.
 - **Tor.** `wormos-amnesia` ships `/etc/worm/anon`, so the firewall loads
   the anonymous-mode rules at boot (`05-firewall`), before the network
   service brings up an interface (`30-network`); Tor starts once the start
@@ -217,8 +225,10 @@ does, and what comes next. It ships as
   files (`scripts/check-amnesia-release.sh`: SHA256SUMS, the manifest's
   signature, its ISO name, size and SHA-256), boots the ISO through the
   edition test in QEMU with KVM, and updates the release before it to
-  this one with the real updater (`tests/amnesia-update-test.py OLD NEW`),
-  as a user's stick would be. Each job writes its checks to the run's
+  this one with `tests/amnesia-update-test.py OLD NEW`. This compiles
+  the updater in test mode and uses a file, local HTTP server, test key
+  and generated manifest. The test does not exercise production USB
+  selection, a write to a booted USB device or booting the result. Each job writes its checks to the run's
   summary page, and the actions are pinned to commits. `sync-upstream.yml` checks every day for
   WormOS commits not merged here and whether they merge cleanly, in an
   issue titled "Merge WormOS" (the merge is done by hand: the workflow

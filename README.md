@@ -82,7 +82,9 @@ remains. It is not meant for real work: by design, nothing can be kept.
   up to date, downloading through Tor only the parts that changed (from
   1.9 to 1.10, 8% of the ISO; from 1.10 to 1.11, a release that updated
   most packages, 37%), writing only what differs, and checks everything
-  against a signature before writing.
+  against a signature before writing. Leave the stick connected and
+  keep the computer powered until the update finishes. If an interrupted
+  write leaves it unable to boot, write a fresh ISO from another computer.
 - **A wrong clock** (an empty clock battery) is corrected from what Tor's
   relays report, so Tor still connects. Amnesia never writes the
   computer's hardware clock.

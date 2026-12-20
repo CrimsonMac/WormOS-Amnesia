@@ -12,9 +12,14 @@ left. At release time these lines move into
 Claim an area here before starting work on it. Name the files or parts,
 the goal and the date. Remove the entry when the work is done.
 
-- 2026-12-20 CrimsonMac: review release coverage and package consistency (documentation only).
+- (none)
 
 ## Done
+
+- 2026-12-20: Document updater recovery and the limits of file-based
+  tests. Verified signed 1.21 metadata and ran a synthetic download
+  failure and retry (5/5 checks). Failed downloads retained memory.
+  Cleanup and a full USB update and reboot test remain open.
 
 - 2026-12-20: Merged rootless Podman image assembly for builds where
   sudo is blocked. Use `WORMOS_IMAGE_ROOT=podman make release-amnesia
