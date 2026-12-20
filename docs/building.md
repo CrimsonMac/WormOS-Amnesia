@@ -195,7 +195,9 @@ test the installed disk under UEFI and BIOS, including encrypted boot.
 The daily package check verifies the signed index, asset sizes and
 digests, required and recommended dependency names, source checksums and
 the build tools archive. Run `python3 tests/publication-test.py` for the
-offline publication checks. The workflow `updates.yml` keeps unresolved
+offline publication and upstream report checks. After publishing,
+`REPO_REVISION=VERSION scripts/check-package-repo.sh` requests fresh
+metadata. Repeat without the variable to check cached redirects. The workflow `updates.yml` keeps unresolved
 versions visible even with no known upgrades and
 lists recipes with newer upstream releases each week
 (`scripts/check-updates.py`, from Repology) in an issue titled "Outdated

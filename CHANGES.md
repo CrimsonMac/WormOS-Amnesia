@@ -14,6 +14,11 @@ the goal, and the date. Remove the entry when the work is done.
 
 ## Done
 
+- 2026-12-20: Keep previous assets while GitHub refreshes redirects,
+  bound checker downloads and test unknown upstream versions. Offline
+  tests passed. Confirmed the signed 225-package repository through
+  fresh and normal URLs after publication.
+
 - 2026-12-20: Prepare 1.21.1. Compare package contents before replacing
   repacks, fix empty delta lists, ship 13 license texts and check sources
   and recommendations. Keep unresolved upstream versions visible. Test

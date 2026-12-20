@@ -12,6 +12,7 @@ Usage: scripts/check-updates.py [--markdown] [PACKAGE...]
 
 import json
 import os
+from pathlib import Path
 import re
 import sys
 import time
@@ -56,12 +57,12 @@ SKIP = {"tor-browser-runtime", "wormhole-keyrings", "ca-certificates", "licenses
 
 def recipe_info(name):
     if name == "linux":                     # scripts/build-kernel.sh, not a recipe
-        text = open(os.path.join(ROOT, "scripts", "build-kernel.sh"), encoding="utf-8").read()
+        text = Path(ROOT, "scripts", "build-kernel.sh").read_text(encoding="utf-8")
         return re.search(r"^LINUX=linux-(\S+)", text, re.M).group(1), True
     path = os.path.join(ROOT, "recipes", name, "recipe")
     if not os.path.isfile(path):
         return None, False
-    text = open(path, encoding="utf-8").read()
+    text = Path(path).read_text(encoding="utf-8")
     version = re.search(r"^version=(\S+)", text, re.M)
     has_source = re.search(r"^source=\(", text, re.M) and not re.search(r"^localsrc=", text, re.M)
     return (version.group(1).strip("'\"") if version else None), bool(has_source)

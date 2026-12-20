@@ -17,6 +17,8 @@ PACKAGES_REPO=${PACKAGES_REPO:-CrimsonMac/wormos-packages}
 TAG=core
 url=$(grep -o "https://github.com/$PACKAGES_REPO/releases/download/$TAG/" "$WORMOS_ROOT/recipes/wh/recipe" | head -1)
 [ -n "$url" ] || die "/etc/wh/repo does not point at $PACKAGES_REPO"
+# A publisher can request a fresh view while release redirects expire.
+suffix=${REPO_REVISION:+?release=$REPO_REVISION}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failures=0
@@ -31,8 +33,8 @@ cc -O2 -I"$tmp/mono/src" -I"$tmp/mono/src/optional" -o "$tmp/wsign" \
 	"$tmp/mono/src/monocypher.c" "$tmp/mono/src/optional/monocypher-ed25519.c"
 
 msg "Index and signature"
-curl -fsSL --retry 3 -o "$tmp/index" "${url}index"
-curl -fsSL --retry 3 -o "$tmp/index.sig" "${url}index.sig"
+curl -fsSL --max-time 45 --retry 3 -o "$tmp/index" "${url}index$suffix"
+curl -fsSL --max-time 45 --retry 3 -o "$tmp/index.sig" "${url}index.sig$suffix"
 "$tmp/wsign" verify "$WORMOS_ROOT/keys/core.pub" "$tmp/index" > /dev/null ||
 	fail "the index's signature does not verify with keys/core.pub"
 date=$(sed -n 's/^date = //p' "$tmp/index")
@@ -91,7 +93,7 @@ done < "$tmp/index"
 check_entry
 
 msg "Source checksums"
-curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "${url}SHA256SUMS"
+curl -fsSL --max-time 45 --retry 3 -o "$tmp/SHA256SUMS" "${url}SHA256SUMS$suffix"
 declare -A listed
 while read -r hash file; do
 	[[ $hash =~ ^[a-f0-9]{64}$ && -n $file ]] || die "malformed source list"

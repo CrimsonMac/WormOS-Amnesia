@@ -94,6 +94,22 @@ done
 msg "Uploaded $n changed files of ${#local_files[@]}"
 upload "$REPO/index" "$REPO/index.sig"
 
+# Redirects for the unsigned URLs can still serve the old index for
+# several minutes. Retain its packages until both new files are visible.
+if [ "${#remote[@]}" -gt 0 ]; then
+	url="https://github.com/$PACKAGES_REPO/releases/download/$TAG"
+	for try in {1..20}; do
+		if curl -fsSL --max-time 30 "$url/index" -o "$tmp/index" &&
+		   cmp -s "$REPO/index" "$tmp/index" &&
+		   curl -fsSL --max-time 30 "$url/index.sig" -o "$tmp/index.sig" &&
+		   cmp -s "$REPO/index.sig" "$tmp/index.sig"; then
+			break
+		fi
+		[ "$try" -lt 20 ] || die "new index not visible yet; retained previous assets"
+		sleep 15
+	done
+fi
+
 declare -A keep
 for f in "${local_files[@]}"; do
 	keep[$(basename "$f")]=1

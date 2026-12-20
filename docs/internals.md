@@ -2166,7 +2166,8 @@ initramfs inside LUKS.
   recipe), plus `wormos-build-tools.tar` (wbuild, wpack, wrepo, env.sh, the
   toolchain and kernel scripts). Packages from local code get none.
   `scripts/publish-repo.sh` uploads packages and sources, then the index
-  and its signature, and removes assets that are no longer current. A
+  and its signature. Before removing obsolete assets, it waits until both
+  published download URLs return the new bytes. A
   package already published under the same file name (version and
   release) is compared before any replacement. `compare-package.py`
   checks metadata, paths, modes, links and contents for every recipe,
@@ -2198,11 +2199,11 @@ initramfs inside LUKS.
   added later for unreleased features do not fail it; downloads the
   release's assets, checks `SHA256SUMS`, opens `/dev/kvm` to the runner's
   user with a udev rule, runs `desktop-test.py --release`, `iso-test.py
-  --live-only` on both ISOs and `editions-test.py barebones --release`,
+  --release` on both ISOs (also encrypted on standard) and `editions-test.py barebones --release`,
   keeps `build/*.log` and screendumps when a test fails); `package-repo.yml`
   daily (`scripts/check-package-repo.sh` compares the signed index with the
   release's assets through the GitHub API, whose `digest` is each asset's
-  SHA-256, so only the index is downloaded); `updates.yml` weekly
+  SHA-256, checking the source list too); `updates.yml` weekly
   (`scripts/check-updates.py` asks Repology's API, one request a second,
   for the newest release of each recipe's project; versions count once two
   repositories have them; long-term series stay on their series: Linux by

@@ -192,3 +192,11 @@ recognise them.
   just `EOF`. Write patch scripts to a file, and make edit scripts assert
   each replacement.
 - Never keep release notes only in a temporary folder; use `build/`.
+
+## Publishing a repository
+
+A freshly uploaded GitHub index may take minutes to appear through
+the ordinary release URL. Keep old assets until the index and its
+signature both match. When joining delta records to an index in awk,
+`NR == FNR` fails if the first input has no records. Compare the input
+filename to `ARGV[1]` instead.

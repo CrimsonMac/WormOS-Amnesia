@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise publication with a disposable repository and a local stand-in for gh."""
+import contextlib
 import hashlib
+import importlib.util
+from unittest.mock import patch
 import io
 import os
 from pathlib import Path
@@ -48,6 +51,9 @@ class Publish(unittest.TestCase):
             (root / "out/repo" / f).touch()
         self.candidate = root / "out/repo/licenses-1.0-1.wpkg"
         pack(root / "old")
+        curl = root / "build/tools/bin/curl"
+        curl.write_text('#!/bin/bash\ncp "out/repo/${4##*/}" "$6"\n')
+        curl.chmod(0o755)
         (root / "build/tools/bin/gh").write_text("""#!/bin/bash
 case "$1 $2" in
 "release view") exit 0 ;;
@@ -79,6 +85,21 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.candidate.read_bytes(), (self.root / "old").read_bytes())
         self.assertNotIn(".wpkg", (self.root / "mutations").read_text())
+
+
+class Reports(unittest.TestCase):
+    def test_upstream(self):
+        spec = importlib.util.spec_from_file_location("updates", ROOT / "scripts/check-updates.py")
+        updates = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(updates)
+        for version, behind, unknown in ((None, 0, 1), ("0", 0, 0), ("999", 1, 0)):
+            out = io.StringIO()
+            with patch("sys.argv", ["check-updates.py", "--markdown", "curl"]), \
+                    patch.object(updates, "newest", return_value=version), \
+                    patch("time.sleep"), contextlib.redirect_stdout(out):
+                self.assertEqual(updates.main(), 0)
+            self.assertIn(f"{behind} packages have newer", out.getvalue())
+            self.assertIn(f"{unknown} unresolved upstream versions.", out.getvalue())
 
 
 if __name__ == "__main__":
