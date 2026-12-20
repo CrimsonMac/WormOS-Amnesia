@@ -6,6 +6,26 @@ Open problems, areas that were never tested, and planned work, as of 1.21
 
 ## Open problems
 
+- **Stale package contents (1.21).** The published `licenses-1.0-1.wpkg`
+  lacks 13 files present in the staged build under
+  `usr/share/licenses/{bluez,cryptsetup,device-mapper,iwd,json-c,poppler,popt,sbc}`.
+  The eight individual packages also lack these texts. Raise the
+  `licenses` release and check the resulting archive before publishing.
+  In `scripts/publish-repo.sh`, published files replace changed builds of
+  the same version before `scripts/make-deltas.sh` checks for stale
+  versions. That check also covers only `localsrc` recipes. Compare
+  staged contents before replacement, including generated packages.
+- **Update reports can claim full coverage with unknown versions.**
+  Issue #3 listed 12 unresolved lookups on 2026-12-20. The workflow
+  closes the issue whenever zero packages are known to be behind, even
+  if lookups failed. Track unknowns separately and keep the issue open
+  until they are resolved.
+- **Release test gaps.** Weekly ISO jobs stop after installation
+  (`--live-only`), before booting the installed disk or unlocking LUKS.
+  The upgrade job can pass with a warning and skip the test if packages
+  are unavailable for an hour. Check the Test step in the job itself.
+  The 2026-12-14 upgrade job did run and pass.
+
 - **Outdated packages:** about 30 packages have newer upstream releases
   (issue #3, kept up to date weekly by the update workflow). The
   security-relevant ones were updated in 1.21. ncdu, xkeyboard-config and

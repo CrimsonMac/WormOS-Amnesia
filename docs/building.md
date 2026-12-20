@@ -13,7 +13,7 @@ A Debian 13 (or similar) host with roughly 35 GB of free disk space:
 
 ```
 sudo apt install build-essential bison flex gawk texinfo m4 help2man \
-    libncurses-dev libssl-dev libelf-dev libgmp-dev libmpc-dev rsync curl xz-utils bzip2 \
+    libncurses-dev libssl-dev libelf-dev libgmp-dev libmpc-dev rsync curl xz-utils bzip2 zstd fdisk openssl \
     btrfs-progs dosfstools mtools fakeroot grub-efi-amd64-bin grub-pc-bin bc \
     grub-efi-amd64-signed sbsigntool xorriso python3-virt-firmware \
     qemu-system-x86 qemu-utils ovmf zip unzip \
@@ -188,11 +188,13 @@ encrypted install from the ISO, Secure Boot with Microsoft's keys and
 WormOS's certificate enrolled, Barebones),
 and takes the release before it and upgrades it from the published
 package repository (`tests/upgrade-test.py --published`), as its users
-do. A release's packages are uploaded after the release itself, so that
-job first waits (up to an hour) until the repository has the release's
+do. The release procedure publishes packages first. The upgrade
+job still waits (up to an hour) until the repository has the release's
 `base-files`, and reports a warning instead of failing if it never does. `package-repo.yml` checks the published package repository every day
 (`scripts/check-package-repo.sh`: signed index, every package present with
-its size and SHA-256, dependencies, source archives); and `updates.yml`
+its size and available digest, required dependency names and selected
+source archive names). Recommended packages, the source checksum list
+and the build tools archive need separate checks. The workflow `updates.yml`
 lists recipes with newer upstream releases each week
 (`scripts/check-updates.py`, from Repology) in an issue titled "Outdated
 packages".

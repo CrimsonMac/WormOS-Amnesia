@@ -10,9 +10,15 @@ time these entries move into [docs/history.md](docs/history.md). See
 Claim an area here before starting work on it. Name the files or parts,
 the goal, and the date. Remove the entry when the work is done.
 
-- 2026-12-20 CrimsonMac: review release coverage and package consistency (documentation only).
+- (none)
 
 ## Done
+
+- 2026-12-20: Review 1.21 package and release coverage. Verified signed
+  metadata, compared published digests and staged file lists, and checked
+  workflow results. Document missing license files, incomplete update
+  reporting and test gaps. Correct build requirements and source archive
+  locations. Package and workflow fixes remain open.
 
 - 2026-12-20: Added optional rootless Podman image assembly for Distrobox
   builds where NoNewPrivs blocks sudo. Tested local 1.21 release builds

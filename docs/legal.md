@@ -32,7 +32,8 @@ their own licenses, among them:
   license (`/usr/share/licenses/linux-firmware`);
 - the list of trusted certificate authorities from Mozilla (MPL-2.0).
 
-The full texts are installed in `/usr/share/licenses/NAME` (the
+See [known issues](known-issues.md) for missing texts in 1.21.
+The intended location is `/usr/share/licenses/NAME` (the
 `licenses` package collects them from the upstream archives the recipes
 use; packages that install their own keep them).
 
@@ -41,8 +42,11 @@ use; packages that install their own keep them).
 For every package built from upstream code, the package repository
 ([CrimsonMac/wormos-packages](https://github.com/CrimsonMac/wormos-packages/releases/tag/core))
 publishes a source archive, `NAME-VERSION-RELEASE.src.tar`, next to the
-binary package: the recipe, the WormOS patches and the unmodified upstream
-archives, which together are the complete corresponding source. The build
+binary package. Most contain the recipe, patches and upstream archives.
+For 1.21 the `linux-firmware` archive holds the recipe alone. The shared
+`linux-firmware-20261019.tar.xz` is in the `linux-firmware-wireless`
+source archive. The kernel and toolchain packages use separate build scripts.
+The build
 scripts and the toolchain recipe are in `wormos-build-tools.tar` there.
 These archives stay available for as long as the binary packages are
 offered. The source of WormOS's own programs (init, snapshots, packages,
