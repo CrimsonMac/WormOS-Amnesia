@@ -141,12 +141,13 @@ def main():
             print(f"{name:28} {ours:16} {theirs or '?'}", flush=True)
     if markdown:
         print(f"{len(behind)} packages have newer upstream releases (from Repology).\n")
+        print(f"{len(unknown)} unresolved upstream versions.\n")
         if behind:
             print("| Package | Ours | Newest |\n|---|---|---|")
             for name, ours, theirs in behind:
                 print(f"| {name} | {ours} | {theirs} |")
         if unknown:
-            print(f"\nNot found on Repology: {', '.join(unknown)}.")
+            print(f"\nUnresolved upstream versions: {', '.join(unknown)}.")
     else:
         print(f"\n{len(behind)} behind, {len(unknown)} unknown")
     return 0

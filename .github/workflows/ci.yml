@@ -35,6 +35,8 @@ jobs:
           persist-credentials: false
       - name: Recipes, scripts, documents, files
         run: scripts/lint.sh
+      - name: Publication tests
+        run: python3 tests/publication-test.py
       - name: Workflows (actionlint)
         run: |
           curl -fsSLo actionlint.tar.gz \

@@ -32,7 +32,7 @@ their own licenses, among them:
   license (`/usr/share/licenses/linux-firmware`);
 - the list of trusted certificate authorities from Mozilla (MPL-2.0).
 
-See [known issues](known-issues.md) for missing texts in 1.21.
+Upgrade to `licenses` 1.0-2 for the 13 texts missing in 1.21.
 The intended location is `/usr/share/licenses/NAME` (the
 `licenses` package collects them from the upstream archives the recipes
 use; packages that install their own keep them).

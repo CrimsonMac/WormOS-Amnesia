@@ -8,6 +8,7 @@ with the installer's backend (/usr/lib/worm/install-system). The disk then
 boots without the ISO, with UEFI and with BIOS firmware, and the ISO also
 boots with BIOS firmware. The console output is written to build/iso.log.
 
+With --release the installed system goes through graphical setup first.
 With --live-only it checks the live system and the installation, but not
 the installed disk: for a release ISO, whose installed system starts with
 the first-boot setup and has no root login before it.
@@ -108,7 +109,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("iso", nargs="?", default=os.path.join(ROOT, "out", "wormos.iso"))
     parser.add_argument("--timeout", type=int, default=600)
-    parser.add_argument("--live-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--live-only", action="store_true")
+    mode.add_argument("--release", action="store_true")
     parser.add_argument("--encrypt", action="store_true")
     args = parser.parse_args()
     installed_checks = INSTALLED_CHECKS
@@ -117,6 +120,9 @@ def main():
         installed_checks += ENCRYPTED_CHECKS
 
     tmp = tempfile.mkdtemp(prefix="wormos-iso-")
+    if args.release:
+        setup = load("upgrade", "upgrade-test.py")
+    monitor = os.path.join(tmp, "monitor")
     disk = os.path.join(tmp, "disk.qcow2")
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", disk, "12G"], check=True)
     passed = failures = 0
@@ -133,13 +139,20 @@ def main():
         if not ok:
             print(f"      output: {out!r}")
 
+    proc = None
+
     def boot(log, iso, bios=False, label=""):
+        nonlocal proc
         env = dict(os.environ, IMAGE=disk, QEMU_MEM="3072")
         if iso:
             env["ISO"] = os.path.abspath(iso)
             # A GPU, so the live user's desktop starts (with no display).
             env["QEMU_EXTRA"] = "-vga none -device virtio-gpu-pci"
 
+        elif args.release:
+            env["QEMU_EXTRA"] = ("-vga none -device virtio-gpu-pci,addr=0x10 "
+                                 "-device virtio-keyboard-pci,addr=0x11 -device virtio-tablet-pci,addr=0x12 "
+                                 f"-monitor unix:{monitor},server,nowait")
         cmd = [os.path.join(ROOT, "scripts", "run-qemu.sh")] + (["--bios"] if bios else [])
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, env=env)
@@ -152,9 +165,14 @@ def main():
             time.sleep(1)
             con.send(PASSPHRASE + "\n")
         con.expect("login:", args.timeout)
-        con.send("root\n")
-        con.expect("# ", 60)
-        con.send("exec /bin/sh\n")  # root logs in to zsh; tests drive plain sh
+        if args.release and not iso:
+            if not bios:
+                setup.first_boot(monitor)
+            setup.root_login(con)
+        else:
+            con.send("root\n")
+            con.expect("# ", 60)
+            con.send("exec /bin/sh\n")  # root logs in to zsh; tests drive plain sh
         print(f"{label}: logged in after {time.time() - start:.0f}s")
         return proc, con
 
@@ -173,7 +191,6 @@ def main():
         proc.wait(timeout=60)
 
     with open(LOG, "wb") as log:
-        proc = None
         try:
             proc, con = boot(log, args.iso, label="ISO, UEFI")
             run(con, LIVE_CHECKS)

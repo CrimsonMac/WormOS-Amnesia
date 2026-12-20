@@ -1,6 +1,6 @@
 name=wormrd
 version=0.1.0
-release=5
+release=6
 description="WormOS initramfs init"
 depends=(glibc zstd)
 localsrc=src/wormrd

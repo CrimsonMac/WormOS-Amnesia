@@ -189,12 +189,14 @@ WormOS's certificate enrolled, Barebones),
 and takes the release before it and upgrades it from the published
 package repository (`tests/upgrade-test.py --published`), as its users
 do. The release procedure publishes packages first. The upgrade
-job still waits (up to an hour) until the repository has the release's
-`base-files`, and reports a warning instead of failing if it never does. `package-repo.yml` checks the published package repository every day
-(`scripts/check-package-repo.sh`: signed index, every package present with
-its size and available digest, required dependency names and selected
-source archive names). Recommended packages, the source checksum list
-and the build tools archive need separate checks. The workflow `updates.yml`
+job still waits up to an hour for matching packages, then fails if
+the test cannot run. ISO jobs use `--release` to complete first boot and
+test the installed disk under UEFI and BIOS, including encrypted boot.
+The daily package check verifies the signed index, asset sizes and
+digests, required and recommended dependency names, source checksums and
+the build tools archive. Run `python3 tests/publication-test.py` for the
+offline publication checks. The workflow `updates.yml` keeps unresolved
+versions visible even with no known upgrades and
 lists recipes with newer upstream releases each week
 (`scripts/check-updates.py`, from Repology) in an issue titled "Outdated
 packages".

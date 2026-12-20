@@ -57,7 +57,7 @@ check_entry() {
 		fail "$pkg: $file is not published"
 	elif [ "${asset_size[$file]}" != "$size" ]; then
 		fail "$pkg: $file is ${asset_size[$file]} bytes, the index says $size"
-	elif [ -n "${asset_sum[$file]}" ] && [ "${asset_sum[$file]}" != "$sum" ]; then
+	elif [ "${asset_sum[$file]}" != "$sum" ]; then
 		fail "$pkg: $file does not have the SHA-256 the index gives"
 	fi
 	# A delta (only the files changed since an older version) must match too.
@@ -65,16 +65,17 @@ check_entry() {
 		set -- $delta
 		if [ $# -ne 4 ] || [ "${asset_size[$2]:-}" != "$3" ]; then
 			fail "$pkg: its delta $2 is missing or has another size"
-		elif [ -n "${asset_sum[$2]}" ] && [ "${asset_sum[$2]}" != "$4" ]; then
+		elif [ "${asset_sum[$2]}" != "$4" ]; then
 			fail "$pkg: its delta $2 does not have the SHA-256 the index gives"
 		fi
 	fi
 	printf '%s %s\n' "$pkg" "$deps" >> "$tmp/deps"
 	# Built from upstream sources: its source archive must be there too.
 	local r=$WORMOS_ROOT/recipes/$pkg/recipe
-	if [ -f "$r" ] && grep -q '^source=(' "$r" && ! grep -q '^localsrc=' "$r" &&
-	   [ -z "${asset_size[${file%.wpkg}.src.tar]:-}" ]; then
-		fail "$pkg: no source archive ${file%.wpkg}.src.tar"
+	if [[ $pkg =~ ^(linux|linux-headers|glibc|gcc-libs)$ ]] || { [ -f "$r" ] && grep -q '^source=(' "$r" && ! grep -q '^localsrc=' "$r"; }; then
+	   if [ -z "${asset_size[${file%.wpkg}.src.tar]:-}" ]; then
+		    fail "$pkg: no source archive ${file%.wpkg}.src.tar"
+	   fi
 	fi
 }
 while IFS= read -r line; do
@@ -84,10 +85,22 @@ while IFS= read -r line; do
 	'file = '*) file=${line#file = } ;;
 	'sha256 = '*) sum=${line#sha256 = } ;;
 	'size = '*) size=${line#size = } ;;
-	'depends = '*) deps=${line#depends = } ;;
+	'depends = '*|'recommends = '*) deps+=" ${line#*= }" ;;
 	esac
 done < "$tmp/index"
 check_entry
+
+msg "Source checksums"
+curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "${url}SHA256SUMS"
+declare -A listed
+while read -r hash file; do
+	[[ $hash =~ ^[a-f0-9]{64}$ && -n $file ]] || die "malformed source list"
+	[ "${asset_sum[$file]:-}" = "$hash" ] || fail "$file: source checksum mismatch"
+	listed[$file]=1
+done < "$tmp/SHA256SUMS"
+for file in wormos-build-tools.tar "${!asset_size[@]}"; do
+	case "$file" in *.tar) [ -n "${listed[$file]:-}" ] || fail "$file: missing checksum" ;; esac
+done
 
 msg "Dependencies"
 while read -r pkg deps; do

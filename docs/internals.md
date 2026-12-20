@@ -2168,8 +2168,11 @@ initramfs inside LUKS.
   `scripts/publish-repo.sh` uploads packages and sources, then the index
   and its signature, and removes assets that are no longer current. A
   package already published under the same file name (version and
-  release) is kept as published: the script downloads it over the local
-  build and writes the index again (`tools/wrepo --index-only`). Released
+  release) is compared before any replacement. `compare-package.py`
+  checks metadata, paths, modes, links and contents for every recipe,
+  ignoring archive timestamps. A difference stops publication until the
+  release is raised. Equivalent repacks reuse the published bytes and
+  the script writes the index again (`tools/wrepo --index-only`). Released
   images carry the index of their build; 1.13's first republish replaced
   206 same-version packages with repacked bytes, and core installs on 1.13
   images failed ("does not match the package index") until `wh update`.
@@ -2266,3 +2269,11 @@ initramfs inside LUKS.
   connect to the test over TCP the same way.
 - Faster loop for snap: build natively (`make -C src/snap CC=gcc`) and use
   `--top` on a loopback btrfs image mounted with sudo.
+
+
+### Alternate live images
+
+A live boot loader can select `wormos.slot=1` or `wormos.slot=2`.
+Wormrd reads the ISO at that multiple of 512 MiB through a temporary
+read-only loop device with a 512 MiB limit. The physical medium remains
+available as `/dev/wormos-medium`. Without a slot the original ISO boots.

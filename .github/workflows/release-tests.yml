@@ -35,13 +35,13 @@ jobs:
             test: tests/desktop-test.py --release $GITHUB_WORKSPACE/out/release/wormos-$VERSION-x86_64.qcow2
           - name: Live ISO
             asset: "wormos-*[0-9]-x86_64.iso"
-            test: tests/iso-test.py $GITHUB_WORKSPACE/out/release/wormos-$VERSION-x86_64.iso --live-only
+            test: tests/iso-test.py $GITHUB_WORKSPACE/out/release/wormos-$VERSION-x86_64.iso --release
           - name: Barebones ISO
             asset: "wormos-*-barebones-x86_64.iso"
-            test: tests/iso-test.py $GITHUB_WORKSPACE/out/release/wormos-$VERSION-barebones-x86_64.iso --live-only
+            test: tests/iso-test.py $GITHUB_WORKSPACE/out/release/wormos-$VERSION-barebones-x86_64.iso --release
           - name: Encrypted install
             asset: "wormos-*[0-9]-x86_64.iso"
-            test: tests/iso-test.py $GITHUB_WORKSPACE/out/release/wormos-$VERSION-x86_64.iso --live-only --encrypt
+            test: tests/iso-test.py $GITHUB_WORKSPACE/out/release/wormos-$VERSION-x86_64.iso --release --encrypt
           - name: Secure Boot
             asset: "wormos-*[0-9]-x86_64.*"
             test: tests/secureboot-test.py --release --image $GITHUB_WORKSPACE/out/release/wormos-$VERSION-x86_64.qcow2 --iso $GITHUB_WORKSPACE/out/release/wormos-$VERSION-x86_64.iso
@@ -79,15 +79,13 @@ jobs:
           persist-credentials: false
       - name: Test harness fixes from the default branch
         run: |
+          cp tests/iso-test.py tagged/tests/iso-test.py
           # Releases before 1.11 could not run their desktop test without
           # the WormOS toolchain (it cross-compiles a GTK program).
           grep -q 'no WormOS toolchain' tagged/tests/desktop-test.py ||
             cp tests/desktop-test.py tagged/tests/desktop-test.py
-          # Releases before 1.16 had no upgrade test against the published
-          # repository, and before 1.21 it did not restart a system that
-          # waits for a restart after the upgrade (1.20 and later).
-          grep -q 'def upgrade(con, repo)' tagged/tests/upgrade-test.py ||
-            cp tests/upgrade-test.py tagged/tests/upgrade-test.py
+          # ISO and upgrade tests share first-boot setup.
+          cp tests/upgrade-test.py tagged/tests/upgrade-test.py
       - name: Download and check the image
         if: matrix.asset
         run: |
@@ -108,10 +106,7 @@ jobs:
           gh release download "${{ steps.release.outputs.previous }}" -R "$GITHUB_REPOSITORY" \
             -D out/previous -p '${{ matrix.previous }}' -p SHA256SUMS
           cd out/previous && sha256sum -c --ignore-missing SHA256SUMS
-      # A release is published first and its packages uploaded after it, so
-      # the upgrade waits until the package repository has the release's
-      # base-files. If they never show up, the job says so and passes: the
-      # weekly run tries again (package-repo.yml checks the repository).
+      # Fail visibly if the requested version never appears.
       - name: Wait for the release's packages
         if: matrix.previous
         run: |
@@ -123,8 +118,8 @@ jobs:
             fi
             sleep 60
           done
-          echo "::warning::the package repository does not have $VERSION yet; upgrade not tested"
-          echo "SKIP_TEST=1" >> "$GITHUB_ENV"
+          echo "::error::the package repository does not have $VERSION yet; upgrade not tested"
+          exit 1
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
@@ -136,13 +131,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools python3-virt-firmware
       - name: Test
-        if: env.SKIP_TEST != '1'
         working-directory: tagged
         run: |
           set -o pipefail
           ${{ matrix.test }} 2>&1 | tee "$GITHUB_WORKSPACE/test.txt"
       - name: Summary
-        if: always() && env.SKIP_TEST != '1'
+        if: always() && hashFiles('test.txt') != ''
         run: scripts/ci-summary.py "${{ matrix.name }} (${{ steps.release.outputs.tag }})" test.txt
       - name: Keep the logs
         if: failure()

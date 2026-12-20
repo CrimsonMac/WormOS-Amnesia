@@ -14,6 +14,13 @@ the goal, and the date. Remove the entry when the work is done.
 
 ## Done
 
+- 2026-12-20: Prepare 1.21.1. Compare package contents before replacing
+  repacks, fix empty delta lists, ship 13 license texts and check sources
+  and recommendations. Keep unresolved upstream versions visible. Test
+  installed release disks and fail unavailable upgrades. Add read-only
+  live ISO slots for recovery. Offline publication tests and the live
+  repository check passed. Release and recovery tests in progress.
+
 - 2026-12-20: Review 1.21 package and release coverage. Verified signed
   metadata, compared published digests and staged file lists, and checked
   workflow results. Document missing license files, incomplete update

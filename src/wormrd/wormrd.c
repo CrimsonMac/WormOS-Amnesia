@@ -87,7 +87,7 @@ static char opt_init[PATH_MAX] = "/sbin/init";
 static char opt_rewind[16];
 static int opt_rw;
 static int opt_rescue;
-static int opt_live;
+static int opt_live, live_slot;
 static int soft_reboot;
 
 #define ROOT_LINK     "/dev/wormos-root"
@@ -184,6 +184,8 @@ static void parse_cmdline(void)
 			opt_rw = 0;
 		else if (strcmp(tok, "wormos.live") == 0)
 			opt_live = 1;
+		else if (!strcmp(tok, "wormos.slot=1") || !strcmp(tok, "wormos.slot=2"))
+			live_slot = tok[12] - '0';
 		else if (strcmp(tok, "wormos.rescue") == 0)
 			opt_rescue = !soft_reboot;
 		else if (strncmp(tok, "wormos.rewind=", 14) == 0 && !soft_reboot &&
@@ -518,7 +520,7 @@ static void live_setup(char *dev, size_t len)
 	struct loop_config cfg = { 0 };
 	struct btrfs_ioctl_vol_args grow = { 0 };
 	unsigned long long size = memory_bytes() / 4 * 3;
-	int in, img, ctl, loop, n, top, status;
+	int in, img, ctl, loop = -1, n, top, status;
 	pid_t zstd;
 
 	if (find_live_iso(iso, sizeof(iso)) < 0)
@@ -527,7 +529,29 @@ static void live_setup(char *dev, size_t len)
 	unlink(MEDIUM_LINK);
 	if (symlink(iso, MEDIUM_LINK) < 0)
 		log_msg("cannot link %s: %s", MEDIUM_LINK, strerror(errno));
+	/* Keep MEDIUM_LINK pointing at the physical boot device. A live
+	 * edition may boot a complete ISO in one of two 512 MiB slots. */
+	if (live_slot) {
+		struct loop_config slot = { 0 };
+		int fd = open(iso, O_RDONLY | O_CLOEXEC);
+
+		if (fd < 0 || (ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC)) < 0 ||
+		    (n = ioctl(ctl, LOOP_CTL_GET_FREE)) < 0)
+			fatal("cannot open live slot: %s", strerror(errno));
+		close(ctl);
+		snprintf(iso, sizeof(iso), "/dev/loop%d", n);
+		slot.fd = fd;
+		slot.info.lo_sizelimit = 512ULL << 20;
+		slot.info.lo_offset = live_slot * slot.info.lo_sizelimit;
+		slot.info.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+		if ((loop = open(iso, O_RDONLY | O_CLOEXEC)) < 0 ||
+		    ioctl(loop, LOOP_CONFIGURE, &slot) < 0 || !is_live_iso(iso))
+			fatal("cannot attach live slot %d", live_slot);
+		close(fd);
+	}
 	mount_fs(iso, LIVE_ISO, "iso9660", MS_RDONLY | MS_NOSUID | MS_NODEV, NULL);
+	if (live_slot)
+		close(loop);
 	snprintf(opts, sizeof(opts), "size=%llu,mode=0700", size);
 	mount_fs("tmpfs", LIVE_RAM, "tmpfs", MS_NOSUID | MS_NODEV, opts);
 

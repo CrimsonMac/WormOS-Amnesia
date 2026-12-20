@@ -30,29 +30,35 @@ fi
 # stays as published: released images hold an index with its SHA-256, and
 # different bytes for it would make wh refuse it there ("does not match
 # the package index") until their index is updated. A rebuild of an
-# unchanged package, or a change without a new release, keeps the
-# published file; the index is then written again over what is kept.
+# unchanged package may have different archive timestamps. Compare all
+# candidate files before replacing any local archive or uploading anything.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+gh api "repos/$PACKAGES_REPO/releases/tags/$TAG" --paginate \
+    --jq '.assets[] | .name + " " + (.digest // "")' > "$tmp/assets"
 declare -A published
 while read -r name sum; do
-	published[$name]=${sum#sha256:}
-done < <(gh api "repos/$PACKAGES_REPO/releases/tags/$TAG" --paginate \
-	--jq '.assets[] | .name + " " + (.digest // "")')
+    [[ $sum =~ ^sha256:[0-9a-f]{64}$ ]] || die "missing digest for $name"
+    published[$name]=${sum#sha256:}
+done < "$tmp/assets"
+(cd "$OUT/sources" && sha256sum --quiet -c SHA256SUMS)
 kept=0
 for f in "$REPO"/*.wpkg; do
 	name=$(basename "$f")
 	sum=${published[$name]:-}
 	[ -n "$sum" ] && [ "$sum" != "$(sha256sum "$f" | cut -c1-64)" ] || continue
 	for try in 1 2 3; do
-		gh release download "$TAG" -R "$PACKAGES_REPO" -p "$name" -O "$f.published" \
+		gh release download "$TAG" -R "$PACKAGES_REPO" -p "$name" -O "$tmp/$name" \
 			--clobber && break
 		[ "$try" = 3 ] && die "cannot download the published $name"
 		sleep 10
 	done
-	[ "$(sha256sum "$f.published" | cut -c1-64)" = "$sum" ] || die "the published $name does not match its digest"
-	mv "$f.published" "$f"
+	[ "$(sha256sum "$tmp/$name" | cut -c1-64)" = "$sum" ] || die "the published $name does not match its digest"
+	python3 "$WORMOS_ROOT/scripts/compare-package.py" "$tmp/$name" "$f"
 	kept=$((kept + 1))
 done
 if [ "$kept" -gt 0 ]; then
+	for f in "$tmp"/*.wpkg; do mv "$f" "$REPO/"; done
 	msg "Kept $kept published packages whose version did not change; writing the index again"
 	"$WORMOS_ROOT/tools/wrepo" --index-only
 fi
@@ -60,16 +66,9 @@ fi
 # Deltas against the packages published now (only the files that changed).
 "$WORMOS_ROOT/scripts/make-deltas.sh"
 
-mapfile -t local_files < <(ls "$REPO"/*.wpkg "$REPO"/*.wdelta "$REPO/index" "$REPO/index.sig" \
-	"$OUT/sources"/* 2>/dev/null)
-# Name and SHA-256 of every asset already published (GitHub records each
-# asset's digest), so unchanged files are not uploaded again.
-declare -A digest
-while read -r name sum; do
-	digest[$name]=${sum#sha256:}
-done < <(gh api "repos/$PACKAGES_REPO/releases/tags/$TAG" --paginate \
-	--jq '.assets[] | .name + " " + (.digest // "")')
-remote=("${!digest[@]}")
+shopt -s nullglob
+local_files=("$REPO"/*.wpkg "$REPO"/*.wdelta "$REPO/index" "$REPO/index.sig" "$OUT/sources"/*)
+remote=("${!published[@]}")
 
 # GitHub's upload endpoint sometimes times out: try each file a few times.
 upload() {
@@ -88,7 +87,7 @@ n=0
 for f in "${local_files[@]}"; do
 	name=$(basename "$f")
 	case $name in index|index.sig) continue ;; esac
-	[ "${digest[$name]:-}" = "$(sha256sum "$f" | cut -c1-64)" ] && continue
+	[ "${published[$name]:-}" = "$(sha256sum "$f" | cut -c1-64)" ] && continue
 	upload "$f"
 	n=$((n + 1))
 done

@@ -30,9 +30,9 @@ jobs:
         run: |
           issue=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" \
             --json number,title -q ".[] | select(.title == \"$TITLE\") | .number" | head -1)
-          if grep -q '^0 packages have newer' body.md; then
+          if grep -q '^0 packages have newer' body.md && grep -qx '0 unresolved upstream versions\.' body.md; then
             [ -z "$issue" ] || gh issue close "$issue" -R "$GITHUB_REPOSITORY" \
-              -c "Every package is at its newest upstream release."
+              -c "All monitored packages were checked and none was behind."
           elif [ -n "$issue" ]; then
             gh issue edit "$issue" -R "$GITHUB_REPOSITORY" --body-file body.md
           else

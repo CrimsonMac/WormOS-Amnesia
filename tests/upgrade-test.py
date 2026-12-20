@@ -70,6 +70,8 @@ def version_of(path):
 VERSION = version_of(os.path.join(ROOT, "recipes", "base-files", "files", "etc", "os-release"))
 
 AFTER_CHECKS = [
+    ("collected license texts", "for p in bluez cryptsetup device-mapper iwd json-c poppler popt sbc; "
+     "do test -s /usr/share/licenses/$p/COPYING || echo missing-$p; done; echo checked", r"\Achecked$"),
     ("new version", "grep ^VERSION_ID= /etc/os-release", rf"^VERSION_ID={re.escape(VERSION)}$"),
     ("nothing left to upgrade", "wh --repo {repo} upgrade", r"^Everything is up to date\.$"),
     # wh itself comes along (1.11 kept its version, so upgraded systems
@@ -114,6 +116,48 @@ DECLINED_CHECKS = [
 ]
 
 
+def root_login(con):
+    deadline = time.time() + 600
+    while True:
+        con.send("root\n")
+        con.expect("Password:", 60)
+        con.send(ROOT_PASSWORD + "\n")
+        try:
+            con.expect("# ", 15)
+            con.send("exec /bin/sh\n")  # root logs in to zsh; tests drive plain sh
+            return
+        except TimeoutError:
+            if time.time() > deadline:
+                raise
+            con.expect("wormos login:", 60)
+
+def first_boot(mon_path):
+    mon = desktop.Monitor(mon_path)
+
+    # The graphical first-boot setup, as in the desktop test.
+    deadline = time.time() + 300
+    while time.time() < deadline:
+        path = os.path.join(ROOT, "build", "upgrade-setup.ppm")
+        mon.cmd(f"screendump {path}")
+        time.sleep(1)
+        w, h, px = desktop.read_ppm(path)
+        if desktop.solid_block(px, w, h, desktop.ACCENT):
+            break
+        time.sleep(5)
+    mon.key("ret")
+    time.sleep(2)
+    mon.type("Tester\n")
+    time.sleep(1)
+    mon.type(USER + "\n")
+    for secret in (USER_PASSWORD, USER_PASSWORD):
+        time.sleep(1)
+        mon.type(secret + "\n")
+    time.sleep(2)
+    for secret in (ROOT_PASSWORD, ROOT_PASSWORD):
+        time.sleep(1)
+        mon.type(secret + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("image", help="an older release image (qcow2)")
@@ -151,51 +195,13 @@ def main():
         if not ok:
             print(f"      output: {out!r}")
 
-    def root_login(con):
-        deadline = time.time() + 600
-        while True:
-            con.send("root\n")
-            con.expect("Password:", 60)
-            con.send(ROOT_PASSWORD + "\n")
-            try:
-                con.expect("# ", 15)
-                con.send("exec /bin/sh\n")  # root logs in to zsh; tests drive plain sh
-                return
-            except TimeoutError:
-                if time.time() > deadline:
-                    raise
-                con.expect("wormos login:", 60)
-
     start = time.time()
     with open(LOG, "wb") as log:
         con = boot_test.Console(proc, log)
         try:
             con.expect("login:", args.timeout)
             print(f"booted to login prompt in {time.time() - start:.0f}s")
-            mon = desktop.Monitor(mon_path)
-
-            # The graphical first-boot setup, as in the desktop test.
-            deadline = time.time() + 300
-            while time.time() < deadline:
-                path = os.path.join(ROOT, "build", "upgrade-setup.ppm")
-                mon.cmd(f"screendump {path}")
-                time.sleep(1)
-                w, h, px = desktop.read_ppm(path)
-                if desktop.solid_block(px, w, h, desktop.ACCENT):
-                    break
-                time.sleep(5)
-            mon.key("ret")
-            time.sleep(2)
-            mon.type("Tester\n")
-            time.sleep(1)
-            mon.type(USER + "\n")
-            for secret in (USER_PASSWORD, USER_PASSWORD):
-                time.sleep(1)
-                mon.type(secret + "\n")
-            time.sleep(2)
-            for secret in (ROOT_PASSWORD, ROOT_PASSWORD):
-                time.sleep(1)
-                mon.type(secret + "\n")
+            first_boot(mon_path)
             root_login(con)
             out = con.run("grep ^VERSION_ID= /etc/os-release")
             check("older release set up", "VERSION_ID=" in out and VERSION not in out, out)
