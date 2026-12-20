@@ -71,7 +71,7 @@ fi
 if [ -n "${USB_ISO:-}" ]; then
 	[ -f "$USB_ISO" ] || die "no such ISO: $USB_ISO"
 	cdrom=(-device qemu-xhci,id=xhci
-		-drive file="$USB_ISO",format=raw,if=none,id=stick0,readonly=on
+		-drive file="$USB_ISO",format=raw,if=none,id=stick0,readonly="${USB_READONLY:-on}"
 		-device usb-storage,bus=xhci.0,drive=stick0,id=stick,removable=on,bootindex=0)
 	disk_boot=1
 fi

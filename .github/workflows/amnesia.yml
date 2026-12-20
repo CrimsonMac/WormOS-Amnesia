@@ -139,10 +139,18 @@ jobs:
             eval "$(sed -n "/^\(name\|version\|source\|sha256\)=/p" recipes/monocypher/recipe)"
             fetch "${source[0]}" "${sha256[0]}"
             unpack "$SOURCES/$(basename "${source[0]}")" build/host/monocypher'
+      - name: Enable KVM and install QEMU for the updated stick
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
       - name: Updater test
         run: |
           set -o pipefail
-          tests/amnesia-update-test.py out/old/*.iso out/new/*.iso 2>&1 | tee test.txt
+          tests/amnesia-update-test.py out/old/*.iso out/new/*.iso --boot 2>&1 | tee test.txt
       - name: Summary
         if: always()
         run: scripts/ci-summary.py "Update from the release before" test.txt

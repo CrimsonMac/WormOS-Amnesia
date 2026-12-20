@@ -14,12 +14,15 @@ and a "new" one with data inserted, changed and appended), so the test
 runs anywhere, as CI does. Monocypher's sources come from the build
 (build/work/monocypher or build/host/monocypher) or MONOCYPHER_SRC.
 
-Usage: tests/amnesia-update-test.py OLD.iso NEW.iso
+Usage: tests/amnesia-update-test.py OLD.iso NEW.iso [--boot]
        tests/amnesia-update-test.py --synthetic
 """
 
 import http.server
 import os
+import mmap
+from pathlib import Path
+import fcntl
 import random
 import re
 import shutil
@@ -83,6 +86,9 @@ class Ranges(http.server.SimpleHTTPRequestHandler):
 def main():
     if not MONO:
         sys.exit("Monocypher's sources were not found: build first, or set MONOCYPHER_SRC")
+    boot = "--boot" in sys.argv
+    if boot:
+        sys.argv.remove("--boot")
     tmp = tempfile.mkdtemp(prefix="amnesia-update-")
     if sys.argv[1:] == ["--synthetic"]:
         old, new = synthetic(tmp)
@@ -120,6 +126,27 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     stick = os.path.join(tmp, "stick.iso")
     shutil.copy(old, stick)
+    slot = 512 << 20
+    # Older ISOs predate the selector. Model its presence in a disposable
+    # copy for block reuse tests. Only a slot-aware base can boot an update.
+    with open(stick, "r+b") as f:
+        image = mmap.mmap(f.fileno(), 0)
+        mark = b"wormos_slots=1\nactive="
+        selector = image.find(mark)
+        legacy = selector < 0
+        if legacy:
+            header = b"# GRUB Environment Block\n" + mark + b"0\n"
+            image[8192:8192 + len(header)] = header
+            selector = image.find(mark)
+        selector += len(mark)
+        before = image[:]
+        image.close()
+
+    def read_at(pos, size=1):
+        with open(stick, "rb") as f:
+            f.seek(pos)
+            return f.read(size)
+
     env = dict(os.environ, TEST_URL=f"http://127.0.0.1:{server.server_address[1]}/",
                TEST_KEY=pub, TEST_WORK=work, TEST_VERSION="1.0", TEST_MEDIUM=stick)
     passed = failures = 0
@@ -143,9 +170,35 @@ def main():
     check("a tampered manifest is refused", rc != 0 and "signature" in out, out)
     open(manifest, "w").write(good)
     rc, out = run(["--yes"])
-    # A stick is larger than any ISO: only the ISO's length counts.
+    check("undersized stick refused", rc != 0 and "1536 MiB" in out, out)
+    os.truncate(stick, 3 * slot)
+    with open(stick, "r+b") as f:
+        f.seek(slot)
+        f.write(b"x")
+    rc, out = run(["--yes"])
+    check("existing data preserved", rc != 0 and read_at(slot) == b"x" and not os.listdir(work), out)
+    os.truncate(stick, slot)
+    os.truncate(stick, 3 * slot)
+    remote = os.path.join(srv, os.path.basename(new))
+    os.rename(remote, remote + ".offline")
+    rc, out = run(["--yes"])
+    check("download failure clears cache and preserves stick",
+          rc != 0 and "download failed" in out and not os.listdir(work)
+          and read_at(0, len(before)) == before, out)
+    os.rename(remote + ".offline", remote)
+    lock = os.open(work, os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    rc, out = run(["--yes"])
+    os.close(lock)
+    check("concurrent update refused", rc != 0 and "cannot start" in out, out)
+    rc, out = run(["--yes"], TEST_INTERRUPT="1")
+    check("interruption leaves original selected", rc == 77 and read_at(selector) == b"3"
+          and not os.path.exists(os.path.join(work, "new.iso")), out)
+    rc, out = run(["--check"])
+    check("next check removes abandoned downloads", rc == 0 and not os.listdir(work), out)
+    rc, out = run(["--yes"])
     want = open(new, "rb").read()
-    same = open(stick, "rb").read()[:len(want)] == want
+    same = read_at(slot, len(want)) == want and read_at(selector) == b"1" and not os.listdir(work)
     check("the old ISO becomes the new one", rc == 0 and same, out[-500:])
     m = re.search(r"(\d+) of (\d+) blocks are already", out)
     if m:
@@ -154,6 +207,20 @@ def main():
     m = re.search(r"Wrote (\d+) of (\d+) MB", out)
     if m:
         print(f"      wrote {m.group(1)} of {m.group(2)} MB to the stick")
+    if boot and legacy:
+        # The last single-image release cannot boot a slot. Use the
+        # new release's actual boot menu for the second transaction.
+        selector = want.index(mark) + len(mark)
+        with open(stick, "r+b") as f:
+            f.write(want)
+            f.seek(selector)
+            f.write(b"1")
+    rc, out = run(["--yes"], TEST_INTERRUPT="1")
+    check("second interruption preserves slot one",
+          rc == 77 and read_at(selector) == b"1" and read_at(slot, len(want)) == want, out)
+    rc, out = run(["--yes"])
+    check("retry commits slot two after readback",
+          rc == 0 and read_at(selector) == b"2" and read_at(2 * slot, len(want)) == want, out)
     rc, out = run(["--check"], TEST_VERSION="99.0")
     check("an up-to-date system says so", rc == 0 and "latest version" in out, out)
     REQUESTS.clear()
@@ -161,6 +228,9 @@ def main():
     check("a check reads only the signed version",
           rc == 0 and "99.0 is available" in out and "/amnesia.update" not in REQUESTS,
           (out, REQUESTS))
+    if boot and failures == 0:
+        subprocess.run([sys.executable, Path(ROOT) / "tests/amnesia-usb-test.py",
+                        "--boot-second", stick], check=True)
     server.shutdown()
     shutil.rmtree(tmp)
     print(f"{passed}/{passed + failures} checks passed")

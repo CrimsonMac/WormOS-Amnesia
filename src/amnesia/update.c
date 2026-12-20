@@ -17,7 +17,8 @@
  * (a rolling checksum finds it at any offset, as rsync and zsync do), is
  * copied from there; only the others are downloaded, through Tor like
  * everything here. The result must match the signed SHA-256 before it is
- * written to the stick, which is then read back and checked again.
+ * written to the inactive slot. The original boot image stays in place.
+ * After readback the GRUB selector commits the update.
  *
  * Installed setuid root: it only ever writes a signed WormOS Amnesia image
  * to the device Amnesia started from, and only if that is a USB stick. It
@@ -27,6 +28,8 @@
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <errno.h>
+#include <dirent.h>
+#include <sys/file.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
@@ -61,7 +64,7 @@
 #define PUBLIC_KEY  SETTING(KEY, "/usr/share/wh/keys/core.pub")
 #define MEDIUM      "/dev/wormos-medium"
 #ifdef AMNESIA_UPDATE_TEST
-#define PROTO "=http,https"
+#define PROTO "=http,https,file"
 #else
 #define PROTO "=https"
 #endif
@@ -268,18 +271,18 @@ static void medium(char *dev, size_t len)
 }
 
 /* The size of the ISO on the stick, from its primary volume descriptor. */
-static long long old_iso_size(int fd)
+static long long old_iso_size(int fd, off_t start)
 {
 	uint8_t pvd[2048];
 
-	if (pread(fd, pvd, sizeof(pvd), 16 * 2048) != (ssize_t)sizeof(pvd) ||
+	if (pread(fd, pvd, sizeof(pvd), start + 16 * 2048) != (ssize_t)sizeof(pvd) ||
 	    pvd[0] != 1 || memcmp(pvd + 1, "CD001", 5))
 		die("the stick does not hold a WormOS ISO%s", "");
 	return (long long)(pvd[80] | pvd[81] << 8 | pvd[82] << 16 | (uint32_t)pvd[83] << 24) * 2048;
 }
 
 /* Find the new ISO's blocks in the old one and copy them into out. */
-static long reuse(int old, long long old_size, int out)
+static long reuse(int old, long long old_size, int out, off_t start)
 {
 	long found = 0;
 	uint8_t *buf;
@@ -299,7 +302,7 @@ static long reuse(int old, long long old_size, int out)
 	long chunk = 64L << 20;
 	if (!(buf = malloc(chunk + block_size)))
 		die("out of memory%s", "");
-	len = pread(old, buf, chunk + block_size, 0);
+	len = pread(old, buf, chunk + block_size, start);
 	if (len < block_size)
 		goto done;
 	a = b = 0;
@@ -345,7 +348,7 @@ static long reuse(int old, long long old_size, int out)
 			if (pos + block_size >= len) {
 				/* Refill: keep the current window at the front. */
 				base += pos;
-				len = pread(old, buf, chunk + block_size, base);
+				len = pread(old, buf, chunk + block_size, start + base);
 				pos = 0;
 				if (len < block_size)
 					goto done;
@@ -392,7 +395,7 @@ static long range_end(long i)
 }
 
 /* Download the blocks not found, in merged ranges, several at a time. */
-static int download_missing(const char *iso_path)
+static int download_missing(int out)
 {
 	char config[PATH_MAX], url[512];
 	FILE *f;
@@ -430,9 +433,6 @@ static int download_missing(const char *iso_path)
 				      "-K", config, NULL }) < 0)
 		return -1;
 	/* Put the parts in place. */
-	int out = open(iso_path, O_WRONLY | O_CLOEXEC);
-	if (out < 0)
-		return -1;
 	for (long i = 0; i < nblocks; ) {
 		char part[PATH_MAX];
 		long j;
@@ -459,16 +459,18 @@ static int download_missing(const char *iso_path)
 				return -1;
 			}
 		}
-		if (pwrite(out, data, n, (off_t)i * block_size) != (ssize_t)n)
+		if (pwrite(out, data, n, (off_t)i * block_size) != (ssize_t)n) {
+			free(data);
 			return -1;
+		}
 		free(data);
 		unlink(part);
 		i = j;
 	}
-	return close(out);
+	return 0;
 }
 
-static int file_sha256(int fd, long long size, char hex[65])
+static int file_sha256(int fd, off_t start, long long size, char hex[65])
 {
 	struct sha256 ctx;
 	uint8_t buf[1 << 20], sum[32];
@@ -477,7 +479,7 @@ static int file_sha256(int fd, long long size, char hex[65])
 	sha256_init(&ctx);
 	while (done < size) {
 		ssize_t n = pread(fd, buf, size - done < (long long)sizeof(buf) ?
-				  (size_t)(size - done) : sizeof(buf), done);
+				  (size_t)(size - done) : sizeof(buf), start + done);
 
 		if (n <= 0)
 			return -1;
@@ -487,6 +489,78 @@ static int file_sha256(int fd, long long size, char hex[65])
 	sha256_final(&ctx, sum);
 	hex_encode(sum, 32, hex);
 	return 0;
+}
+
+/* One updater at a time, including update checks. Remove abandoned
+ * downloads on entry too, in case the last process was killed. */
+static void cleanup(void)
+{
+	DIR *dir = opendir(WORK);
+	struct dirent *entry;
+
+	if (!dir)
+		return;
+	while ((entry = readdir(dir)))
+		if (entry->d_name[0] != '.')
+			unlinkat(dirfd(dir), entry->d_name, 0);
+	closedir(dir);
+}
+
+#define SLOT_SIZE (512LL << 20)
+#define SLOT_MARK "wormos_slots=1\nactive="
+static unsigned char env_block[1024];
+static off_t env_offset;
+static size_t selector;
+
+/* The boot ISO contains one GRUB environment block. Only its active
+ * digit changes. 0 is an unprepared stick, 3 a reserved, empty pair.
+ * A torn selector falls back to the original ISO in the boot menu. */
+static int active_slot(int fd, long long size)
+{
+	static unsigned char buf[1 << 20];
+
+	for (long long pos = 0; pos < size; pos += sizeof(buf)) {
+		ssize_t n = pread(fd, buf, sizeof(buf), pos);
+
+		if (n <= 0)
+			break;
+		for (ssize_t i = 0; i + 1024 <= n && pos + i + 1024 <= size; i += 2048) {
+			if (memcmp(buf + i, "# GRUB Environment Block\n", 25))
+				continue;
+			unsigned char *mark = memmem(buf + i, 1024, SLOT_MARK, sizeof(SLOT_MARK) - 1);
+			if (!mark)
+				continue;
+			env_offset = pos + i;
+			selector = mark - (buf + i) + sizeof(SLOT_MARK) - 1;
+			memcpy(env_block, buf + i, sizeof(env_block));
+			if (selector < 511 && env_block[selector] >= '0' &&
+			    env_block[selector] <= '3' && env_block[selector + 1] == '\n')
+				return env_block[selector] - '0';
+		}
+	}
+	die("no update selector on this stick; write a fresh Amnesia ISO%s", "");
+}
+
+static void select_slot(int fd, int slot)
+{
+	unsigned char check[512];
+
+	env_block[selector] = '0' + slot;
+	if (pwrite(fd, env_block, sizeof(check), env_offset) != sizeof(check) || fsync(fd) ||
+	    pread(fd, check, sizeof(check), env_offset) != sizeof(check) ||
+	    memcmp(check, env_block, sizeof(check)))
+		die("cannot select the update; boot the original image%s", "");
+}
+
+/* Never claim existing data beyond the original ISO. */
+static void reserve_slots(int fd)
+{
+	static unsigned char buf[1 << 20], zero[1 << 20];
+
+	for (off_t pos = SLOT_SIZE; pos < 3 * SLOT_SIZE; pos += sizeof(buf))
+		if (pread(fd, buf, sizeof(buf), pos) != sizeof(buf) || memcmp(buf, zero, sizeof(buf)))
+			die("update area is not empty; use a dedicated, zero-filled USB stick%s", "");
+	select_slot(fd, 3);
 }
 
 int main(int argc, char **argv)
@@ -502,7 +576,9 @@ int main(int argc, char **argv)
 	if (argc > 2 || (argc == 2 && !check && !yes))
 		die("usage: amnesia-update [--check | --yes]%s", "");
 #ifdef AMNESIA_UPDATE_TEST
-	snprintf(WORK, sizeof(WORK), "%s", SETTING(WORK, WORK));
+	if (!getenv("TEST_WORK") || !getenv("TEST_VERSION"))
+		die("missing test settings%s", "");
+	snprintf(WORK, sizeof(WORK), "%s", getenv("TEST_WORK"));
 #else
 	clearenv();
 	setenv("PATH", "/usr/bin:/usr/sbin", 1);
@@ -510,7 +586,12 @@ int main(int argc, char **argv)
 		die("not installed setuid root%s", "");
 #endif
 	umask(077);
-	mkdir(WORK, 0700);
+	if (mkdir(WORK, 0700) && errno != EEXIST)
+		die("cannot create update directory: %s", strerror(errno));
+	int lock = open(WORK, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) || atexit(cleanup))
+		die("cannot start updater: %s", strerror(errno));
+	cleanup();
 	snprintf(iso_path, sizeof(iso_path), "%s", work("new.iso"));
 	printf("Looking for an update (through Tor)...\n");
 	fflush(stdout);
@@ -518,7 +599,7 @@ int main(int argc, char **argv)
 		die("cannot read the WormOS key%s", "");
 	current_version(version, sizeof(version));
 #ifdef AMNESIA_UPDATE_TEST
-	snprintf(version, sizeof(version), "%s", SETTING(VERSION, version));
+	snprintf(version, sizeof(version), "%s", getenv("TEST_VERSION"));
 #endif
 	/* The version alone first (a few bytes; releases before 1.11 have
 	 * only the manifest, which has a line for every block). */
@@ -547,75 +628,86 @@ int main(int argc, char **argv)
 	printf("WormOS Amnesia %s is available (this is %s).\n", new_version, version);
 	if (check)
 		return 0;
-#ifdef AMNESIA_UPDATE_TEST
+#if defined(AMNESIA_UPDATE_TEST) && !defined(AMNESIA_USB_TEST)
+	struct stat fixture;
 	snprintf(dev, sizeof(dev), "%s", SETTING(MEDIUM, ""));
+	if (stat(dev, &fixture) || !S_ISREG(fixture.st_mode))
+		die("need a regular test image%s", "");
 #else
 	medium(dev, sizeof(dev));
 #endif
 	if (!yes) {
 		char answer[16] = "";
 
-		printf("Update the stick (%s) now? The new version starts next time. [y/N] ", dev);
+		printf("Update the stick (%s) now, reserving 512 to 1536 MiB for recovery slots? The new version starts next time. [y/N] ", dev);
 		fflush(stdout);
 		if (!fgets(answer, sizeof(answer), stdin) || (answer[0] != 'y' && answer[0] != 'Y'))
 			return 1;
 	}
-	if ((old = open(dev, O_RDONLY | O_CLOEXEC)) < 0)
+	if ((old = open(dev, O_RDWR | O_CLOEXEC | O_EXCL)) < 0)
 		die("cannot read the stick: %s", strerror(errno));
-	old_size = old_iso_size(old);
-	if ((out = open(iso_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)) < 0 ||
-	    ftruncate(out, new_size) < 0)
+	old_size = old_iso_size(old, 0);
+	if (lseek(old, 0, SEEK_END) < 3 * SLOT_SIZE || old_size > SLOT_SIZE ||
+	    old_size <= 0 || new_size > SLOT_SIZE)
+		die("need a 1536 MiB stick and images of at most 512 MiB%s", "");
+	int active = active_slot(old, old_size);
+	int next = active == 1 ? 2 : 1;
+	off_t start = (active == 1 || active == 2) ? active * SLOT_SIZE : 0;
+	if (start)
+		old_size = old_iso_size(old, start);
+	if (old_size <= 0 || old_size > SLOT_SIZE)
+		die("invalid update slot size%s", "");
+	/* Drop the name immediately. Even a killed updater releases the
+	 * assembled image when the kernel closes the last descriptor. */
+	if ((out = open(iso_path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0 ||
+	    unlink(iso_path) || ftruncate(out, new_size) < 0)
 		die("cannot make room for the new version: %s", strerror(errno));
 	if (!(buckets = malloc(NBUCKETS * sizeof(int))))
 		die("out of memory%s", "");
-	found = reuse(old, old_size, out);
+	found = reuse(old, old_size, out, start);
 	printf("%ld of %ld blocks are already on the stick; downloading %ld (about %lld MB)...\n",
 	       found, nblocks, nblocks - found, (long long)(nblocks - found) * block_size >> 20);
 	fflush(stdout);
-	if (download_missing(iso_path) < 0)
+	if (download_missing(out) < 0)
 		die("the download failed; nothing was changed%s", "");
-	if (file_sha256(out, new_size, sha) < 0 || strcmp(sha, new_sha))
+	if (file_sha256(out, 0, new_size, sha) < 0 || strcmp(sha, new_sha))
 		die("the new version does not match its signed checksum; nothing was changed%s", "");
-	close(old);
-
-	printf("Writing the stick...\n");
+	free(blocks);
+	free(buckets);
+	if (!active)
+		reserve_slots(old);
+	printf("Writing inactive slot %d...\n", next);
 	fflush(stdout);
-	/* Sticks read much faster than they write: only the pieces that
-	 * differ from what the stick already holds at that place are
-	 * written. The new ISO is complete in memory, so nothing on the
-	 * stick is needed any more. */
-	int w = open(dev, O_RDWR | O_CLOEXEC);
-	uint8_t *buf = malloc(WRITE_CHUNK), *cur = malloc(WRITE_CHUNK);
-	long long done = 0, written = 0;
+	unsigned char buf[WRITE_CHUNK], cur[WRITE_CHUNK];
+	off_t target = next * SLOT_SIZE;
+	long long written = 0;
 
-	if (w < 0 || !buf || !cur)
-		die("cannot write the stick: %s", strerror(errno));
-	while (done < new_size) {
-		size_t n = new_size - done < WRITE_CHUNK ? (size_t)(new_size - done) : WRITE_CHUNK;
+	for (long long done = 0; done < new_size; done += WRITE_CHUNK) {
+		ssize_t n = new_size - done < WRITE_CHUNK ? new_size - done : WRITE_CHUNK;
 
-		if (pread(out, buf, n, done) != (ssize_t)n)
+		if (pread(out, buf, n, done) != n)
 			die("cannot read the new ISO: %s", strerror(errno));
-		if (done + (long long)n > old_size || pread(w, cur, n, done) != (ssize_t)n ||
-		    memcmp(buf, cur, n)) {
-			if (pwrite(w, buf, n, done) != (ssize_t)n)
-				die("writing the stick failed: %s; start the old version from a "
-				    "fresh ISO if it no longer starts", strerror(errno));
+		if (pread(old, cur, n, target + done) != n || memcmp(buf, cur, n)) {
+			if (pwrite(old, buf, n, target + done) != n)
+				die("cannot write inactive slot: %s", strerror(errno));
 			written += n;
+#ifdef AMNESIA_UPDATE_TEST
+			if (getenv("TEST_INTERRUPT"))
+				_exit(77);
+#endif
 		}
-		done += n;
 	}
-	if (fsync(w) < 0)
-		die("writing the stick failed: %s", strerror(errno));
-	close(w);
-	printf("Wrote %lld of %lld MB (the rest was already there).\n", written >> 20, new_size >> 20);
-	/* Read it back from the stick itself, not from the cache. */
-	if ((w = open(dev, O_RDONLY | O_CLOEXEC)) >= 0)
-		ioctl(w, BLKFLSBUF, 0);
-	if (w < 0 || file_sha256(w, new_size, sha) < 0 || strcmp(sha, new_sha))
-		die("the stick does not read back correctly: write the ISO to it again from "
-		    "another computer%s", "");
-	close(w);
-	unlink(iso_path);
+	if (fsync(old))
+		die("cannot flush inactive slot: %s", strerror(errno));
+	struct stat st;
+	if (fstat(old, &st) || (S_ISBLK(st.st_mode) && ioctl(old, BLKFLSBUF, 0)))
+		die("cannot flush the stick cache: %s", strerror(errno));
+	if (file_sha256(old, target, new_size, sha) < 0 || strcmp(sha, new_sha))
+		die("the inactive slot did not read back correctly; update cancelled%s", "");
+	select_slot(old, next);
+	printf("Wrote %lld of %lld MB to the stick.\n", written >> 20, new_size >> 20);
+	close(old);
+	close(out);
 	printf("Done: the stick now holds WormOS Amnesia %s. Restart to use it.\n", new_version);
 	return 0;
 }

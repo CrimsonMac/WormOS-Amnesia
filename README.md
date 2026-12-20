@@ -48,9 +48,14 @@ remains. It is not meant for real work: by design, nothing can be kept.
 1. Download `wormos-VERSION-amnesia-x86_64.iso` and `SHA256SUMS` from the
    [release page](https://github.com/CrimsonMac/WormOS-Amnesia/releases/latest)
    and check the ISO: `sha256sum -c --ignore-missing SHA256SUMS`.
-2. Write it to a USB stick as it is (`dd`, or a tool such as Ventoy or
-   balenaEtcher), or boot it in a virtual machine (3 GB of memory or more;
-   UEFI or BIOS, Secure Boot off).
+2. Use a dedicated USB stick of at least 2 GB for updates. Write the
+   ISO directly as a disk image. The first update needs the area from
+   512 MiB to 1536 MiB to contain only zeros. To prepare that space
+   on a reused stick, first make a padded copy on your computer with
+   `cp wormos-VERSION-amnesia-x86_64.iso amnesia.img && truncate -s 1536M amnesia.img`.
+   Write the complete copy, including zeros. Writing an image replaces
+   data on the stick. A virtual machine can also boot the ISO directly
+   (3 GB of memory or more, UEFI or BIOS, Secure Boot off).
 3. Start the computer from the stick.
 
 ## Using it
@@ -83,8 +88,12 @@ remains. It is not meant for real work: by design, nothing can be kept.
   1.9 to 1.10, 8% of the ISO; from 1.10 to 1.11, a release that updated
   most packages, 37%), writing only what differs, and checks everything
   against a signature before writing. Leave the stick connected and
-  keep the computer powered until the update finishes. If an interrupted
-  write leaves it unable to boot, write a fresh ISO from another computer.
+  keep the computer powered until the update finishes. Starting with
+  1.21.1, updates alternate between two slots. An interrupted write
+  leaves the previous selection in place. If an updated system cannot
+  start, choose the original image in the boot menu. The original
+  boot loader stays in place. Rewrite the stick from a fresh release to
+  replace it. The transition from 1.21 still uses the old in-place updater.
 - **A wrong clock** (an empty clock battery) is corrected from what Tor's
   relays report, so Tor still connects. Amnesia never writes the
   computer's hardware clock.

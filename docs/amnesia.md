@@ -19,8 +19,8 @@ does, and what comes next. It ships as
    command that changes this, for the user or for a program running as the
    user.
 2. **Nothing touches a disk.** The system never mounts, writes or reads
-   the computer's disks. The ISO itself is read-only and is let go of once
-   the system is in memory.
+   the computer's disks. The boot image is released after loading.
+   Only an explicit system update writes the boot stick.
 3. **Everything goes through Tor.** From the first packet: the firewall
    rules that send every TCP connection and DNS query to Tor, and drop
    everything else (other UDP, ICMP, IPv6), are loaded before any network
@@ -117,14 +117,28 @@ does, and what comes next. It ships as
   from, only if that is a USB stick (a disc cannot be rewritten). In a
   test (`tests/amnesia-update-test.py`) with 3 MB changed and data shifted
   in the middle, it reused 99% of the blocks.
-- **Update recovery (1.21).** A failed download can leave
-  `/var/cache/amnesia-update/new.iso` in memory until a retry or
-  shutdown. With the synthetic test server returning 404 for ISO
-  requests, the 53 MiB target retained 49,274,880 allocated bytes.
-  The simulated stick stayed unchanged and retrying succeeded. Clean
-  up incomplete downloads on failure and test available space before
-  writing. Once writing begins, a power loss can interrupt the update.
-  There is no automatic rollback.
+- **Update recovery (1.21.1).** On a dedicated stick, the original
+  ISO stays at offset zero. The first update requires two zero-filled
+  512 MiB areas starting at 512 MiB and 1024 MiB. The updater refuses
+  smaller media, nonempty unreserved space and oversized ISOs. It
+  opens the USB device exclusively. The GRUB environment block in
+  `/wormos/slot.env` records 0 for unprepared, 3 for both slots reserved
+  and 1 or 2 for the selected slot. Reserving before the first write
+  lets a retry reuse a partially written slot. The updater writes the
+  inactive slot, flushes it, discards cached reads and verifies the whole
+  ISO before changing the selector. GRUB loads the selected kernel and
+  initramfs by loopback. Wormrd mounts that slot read-only and keeps
+  the physical device link for removal detection. Invalid selections
+  fall back to the original menu. A successful write cannot guarantee
+  a successful boot. Select the original entry manually if needed.
+  Refresh the entire medium for boot loader changes. A device failure
+  can still require a fresh image. Only the updater on 1.21.1 or later
+  uses slots. Older updaters replace the original ISO in place.
+- **Temporary space.** Updates and checks lock the same cache directory.
+  The image has no directory entry while being assembled. Closing the
+  descriptor releases it even on process termination. Exit cleanup
+  removes ranges and metadata. The next invocation removes leftovers
+  after a forced stop. The cache is in memory, like the rest of the session.
 - **Tor.** `wormos-amnesia` ships `/etc/worm/anon`, so the firewall loads
   the anonymous-mode rules at boot (`05-firewall`), before the network
   service brings up an interface (`30-network`); Tor starts once the start
@@ -218,17 +232,23 @@ does, and what comes next. It ships as
   checks that the clock is set from Tor's reports.
   `tests/amnesia-update-test.py OLD.iso NEW.iso` (or `--synthetic`) runs
   the updater against a local server; `tests/unit/newer.c` checks its
-  version comparison.
+  version comparison. After building both ISOs, run
+  `python3 tests/amnesia-usb-test.py` in the build container. A development
+  guest uses the signed release on a disposable fixture disk instead of
+  downloading through Tor. Its test executable uses the normal USB
+  selection, write and readback paths. It powers off and the test boots
+  the updated virtual stick to the live user.
 - **Continuous integration** (`.github/workflows`, besides WormOS's own):
   `amnesia.yml` runs the updater test on synthetic ISOs on every push, and
   on every release, every week and by hand checks the published release's
   files (`scripts/check-amnesia-release.sh`: SHA256SUMS, the manifest's
   signature, its ISO name, size and SHA-256), boots the ISO through the
   edition test in QEMU with KVM, and updates the release before it to
-  this one with `tests/amnesia-update-test.py OLD NEW`. This compiles
-  the updater in test mode and uses a file, local HTTP server, test key
-  and generated manifest. The test does not exercise production USB
-  selection, a write to a booted USB device or booting the result. Each job writes its checks to the run's
+  this one with `tests/amnesia-update-test.py OLD NEW --boot`. The
+  file test uses a local HTTP server and a disposable key. It checks
+  failed downloads, cleanup, interruptions and retry, then boots slot
+  two in QEMU. For pre-slot input it models the selector and uses the
+  new release's boot menu for the second transaction. Each job writes its checks to the run's
   summary page, and the actions are pinned to commits. `sync-upstream.yml` checks every day for
   WormOS commits not merged here and whether they merge cleanly, in an
   issue titled "Merge WormOS" (the merge is done by hand: the workflow

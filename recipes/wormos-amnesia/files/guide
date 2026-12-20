@@ -40,6 +40,10 @@
     Update Amnesia         in the launcher: brings the USB stick up to the
                            latest version, downloading only what changed
 
+  Use a dedicated stick of at least 2 GB. The first update reserves
+  two empty 512 MiB slots after the first 512 MiB. Keep power connected.
+  If a new version cannot boot, select the original in the boot menu.
+
   There is no administrator: root cannot log in, so nothing can make this
   system keep anything or reach a disk. Nothing can use a microphone or a
   camera either.

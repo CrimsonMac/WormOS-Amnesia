@@ -85,6 +85,15 @@ terminal_output console serial
 
 set timeout=5
 set default=0
+EOF
+if [ "$VARIANT_ID" = amnesia ]; then
+	grub-editenv "$TREE/wormos/slot.env" create
+	grub-editenv "$TREE/wormos/slot.env" set wormos_slots=1 active=0
+	sed "s|@CMDLINE@|$cmdline|g" "$WORMOS_ROOT/scripts/slot-menu.cfg" >> "$TREE/boot/grub/grub.cfg"
+	SB_GRUB_MODULES+=" loopback loadenv"
+	entry="$entry (original)"
+fi
+cat >> "$TREE/boot/grub/grub.cfg" <<EOF
 
 menuentry "$entry" {
 	linux /boot/vmlinuz wormos.live $cmdline
@@ -121,7 +130,7 @@ mcopy -m -i "$TREE/boot/efi.img" "$WORK"/efi/* ::/EFI/BOOT/
 grub-mkimage -O i386-pc-eltorito -p /boot/grub -c "$WORK/early.cfg" \
 	-o "$TREE/boot/grub/eltorito.img" \
 	biosdisk iso9660 part_msdos part_gpt normal linux search search_fs_file \
-	configfile echo test ls cat sleep reboot halt serial terminal \
+	configfile echo test ls cat sleep reboot halt serial terminal loopback loadenv \
 	all_video vbe vga font gfxterm
 
 msg "Writing $(basename "$ISO")"

@@ -16,6 +16,11 @@ the goal and the date. Remove the entry when the work is done.
 
 ## Done
 
+- 2026-12-20: Alternate verified USB images to retain a bootable system
+  across interrupted updates. Clean temporary data, check capacity and
+  serialize checks and writes. Synthetic tests passed 12/12. Added a
+  guest USB update and reboot test. Release verification in progress.
+
 - 2026-12-20: Document updater recovery and the limits of file-based
   tests. Verified signed 1.21 metadata and ran a synthetic download
   failure and retry (5/5 checks). Failed downloads retained memory.
