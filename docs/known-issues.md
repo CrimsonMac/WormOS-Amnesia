@@ -1,6 +1,6 @@
 # Known issues and open work
 
-Open problems, areas that were never tested, and planned work, as of 1.21
+Open problems, areas that were never tested, and planned work, as of 1.21.1
 (2026-12-20). Remove an entry when it is fixed and mention the fix in
 `CHANGES.md`; add one whenever something is found and left open.
 

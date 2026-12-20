@@ -56,8 +56,8 @@ Signing and publishing still run as the normal user.
 5. **Build the release images:** `make release VERSION=X` writes the ISO,
    the Barebones ISO, the qcow2 and a signed `SHA256SUMS` to
    `out/release`.
-6. **Test the release images:** `tests/desktop-test.py --release`, the ISO
-   live test, the Barebones ISO, the Barebones edition test, Secure Boot
+6. **Test the release images:** `tests/desktop-test.py --release`, both ISOs
+   with `tests/iso-test.py --release` (also `--encrypt` on standard), the Barebones edition test, Secure Boot
    `--release`, and `make test-upgrade FROM=out/old/wormos-PREV.qcow2`
    (the previous release's qcow2 is kept in `out/old`).
 7. **Tag and release:** commit, tag `vX`, push, then create the GitHub
@@ -95,7 +95,8 @@ without being asked.
    - **Amnesia changed** (its own changes or adaptations, or a release of
      Amnesia alone): the long tests. That means the dev edition test, the
      `--skew -48` run where time matters, the release test, the update test
-     from the previous Amnesia ISO (kept in `out/old`), and anything that
+     from the previous Amnesia ISO (kept in `out/old`), a USB update and
+     reboot with `python3 tests/amnesia-usb-test.py`, and anything that
      touches the change.
 6. Fetching upstream brings WormOS's `vX` tag into the fork. Delete it
    locally, tag the fork's own commit, and push the tag normally (a forced

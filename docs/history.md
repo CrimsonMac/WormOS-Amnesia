@@ -363,3 +363,24 @@ ISO 38/38, encrypted ISO 44/44, Secure Boot 7/7, deltas 14/14; release
 desktop 137/137, ISOs 19/19 each, Barebones 12/12, Secure Boot 5/5,
 upgrade 1.20.1 to 1.21 22/22. Amnesia: dev 53/53, clock skew 54/54,
 release 51/51, update 4/4.
+
+## 1.21.1 (2026-12-20): package publication and live recovery
+
+- Reviewed all three repositories. Restored 13 license texts in eight
+  directories and corrected build requirements and source locations.
+  The publisher compares all package contents before reusing a published
+  archive. It waits for the index and signature before removing obsolete
+  assets. An empty set of deltas no longer empties the index.
+- Extended checks for recommended dependencies, source and tool checksums,
+  unresolved upstream versions, unavailable upgrades and installed release
+  boots. Added read-only alternate live images for Amnesia.
+- Documented project history and development rules. Added optional
+  rootless Podman image assembly and used it for both editions. The
+  default sudo path was not tested.
+
+The published index and GitHub asset metadata agreed for 225 packages.
+Three offline publication and reporting tests passed, including content,
+permissions, links, metadata and timestamp cases. Verified the empty delta
+case separately. QEMU release desktop 137/137, standard and Barebones
+installs 38/38 each, encrypted 44/44, Barebones edition 12/12, Secure Boot
+5/5 and upgrade from 1.21 with full packages and deltas 23/23 each.
