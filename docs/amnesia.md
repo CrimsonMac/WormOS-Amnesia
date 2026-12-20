@@ -151,7 +151,10 @@ does, and what comes next. It ships as
   Tor cannot connect, `worm time sync` (every 30 s at first) reads
   the skew relays report in Tor's log ("our clock is behind by 5 hours"),
   sets the clock by it and restarts Tor; the HTTPS check follows once Tor
-  is up. Amnesia never writes the computer's hardware clock.
+  is up. Correction depends on receiving a report. A clock two days
+  ahead can cause relay certificate errors before any usable report
+  arrives, which also prevents package downloads. Amnesia never writes
+  the computer's hardware clock.
 - **Stream isolation.** Tor's TransPort gives every destination address
   its own circuit (`IsolateDestAddr`), so an exit relay cannot link the
   connections of different programs or to different sites; Tor Browser

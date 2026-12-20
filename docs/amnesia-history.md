@@ -6,7 +6,7 @@ the WormOS side read [history.md](history.md). The promises and design are
 in [amnesia.md](amnesia.md).
 
 "Dev" is the edition test on a development ISO, "skew" the same test with
-the clock 48 hours behind, "release" the test on the release ISO, and
+the clock 48 hours ahead (with `--skew -48`), "release" the test on the release ISO, and
 "update" the update from the previous Amnesia ISO with the real updater
 (with the share of the ISO reused).
 
@@ -111,3 +111,24 @@ skew 54/54, release 51/51, update 4/4 (76%; 1.20.1: 96%).
 WormOS 1.21 merged; nothing Amnesia-specific. The full set ran anyway: dev
 53/53, skew 54/54, release 51/51, update 4/4 (47%). The published release
 passed `check-amnesia-release.sh`.
+
+## 1.21.1 (2026-12-20)
+
+Merged WormOS 1.21.1 including the live image slot support, corrected
+license package, publication checks, project documentation and optional
+rootless Podman image assembly. The updater now locks and cleans its work
+directory, unlinks the temporary ISO immediately and commits updates by
+selecting a verified inactive USB slot. The original boot menu is kept.
+
+The 1.21 updater applied the new release in the file test (4/4, 90%
+reuse). New updater tests passed on synthetic and release data (12/12
+each), including failure cleanup, interruption and retry. QEMU booted both
+slots and updated a writable virtual USB device from the signed local
+release. Dev 53/53, release 51/51. Two skew runs reached 51/54. Tor
+did not correct the clock in time for package installation and removal.
+A diagnostic rerun with the same clock offset and six additional status
+samples passed 54/54. After initial handshake errors, a directory
+reported the skew. The guest corrected the clock by -172740 seconds
+and the subsequent HTTPS check adjusted it by another -57 seconds.
+The time report parser and version comparisons each passed 9/9 checks.
+No physical USB device or power cut was tested.

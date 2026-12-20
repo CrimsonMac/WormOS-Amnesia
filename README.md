@@ -94,9 +94,10 @@ remains. It is not meant for real work: by design, nothing can be kept.
   start, choose the original image in the boot menu. The original
   boot loader stays in place. Rewrite the stick from a fresh release to
   replace it. The transition from 1.21 still uses the old in-place updater.
-- **A wrong clock** (an empty clock battery) is corrected from what Tor's
-  relays report, so Tor still connects. Amnesia never writes the
-  computer's hardware clock.
+- **A wrong clock.** Amnesia uses time reports from Tor to correct
+  its session clock. If the computer's clock is far off, Tor can fail
+  to connect before a report arrives. Check the date in firmware if
+  this persists. Amnesia never writes the computer's hardware clock.
 
 ## Limits
 
